@@ -23,8 +23,17 @@ import {
 import { join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { loadEnv } from 'vite';
 
 const CWD = process.cwd();
+const viteBuildEnv = loadEnv('production', CWD, 'VITE_');
+const esbuildDefines = {
+  'process.env.NODE_ENV': '"production"',
+  'import.meta.env.DEV': 'false',
+  // esbuild ne remplace pas les variables Vite automatiquement. Seule la
+  // clé publique de vérification est embarquée; aucune clé privée serveur.
+  'import.meta.env.VITE_MSP_LICENSE_PUBLIC_KEY': JSON.stringify(viteBuildEnv.VITE_MSP_LICENSE_PUBLIC_KEY || ''),
+};
 const DIST = join(CWD, 'dist');
 const ASSETS = join(DIST, 'assets');
 const DEPLOY = join(CWD, 'deploy');
@@ -105,7 +114,7 @@ if (SINGLE_FILE) {
     platform: 'browser',
     write: false,
     outfile: join(ASSETS, 'bundle.js'),
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' },
+    define: esbuildDefines,
     loader: { '.css': 'empty' },
     logLevel: 'info',
   });
@@ -150,7 +159,7 @@ if (SINGLE_FILE) {
     chunkNames: 'chunk-[hash]',
     assetNames: 'asset-[hash]',
     metafile: true,
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' },
+    define: esbuildDefines,
     // main.tsx importe './index.css' : Tailwind est compilé à part (étape 2),
     // on neutralise donc l'import CSS dans le bundle JS.
     loader: { '.css': 'empty', '.png': 'file', '.svg': 'file', '.jpg': 'file', '.woff2': 'file', '.woff': 'file' },

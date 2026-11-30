@@ -48,6 +48,8 @@ writeFileSync(
     '',
     'Ce dossier contient l\'application COMPLÈTE, déjà construite.',
     'AUCUNE commande n\'est nécessaire pour la mettre en ligne.',
+    '⚠️ Avant publication, npm run deploy:check doit réussir.',
+    'L’activation MSP1 exige VITE_MSP_LICENSE_PUBLIC_KEY au moment du build.',
     '',
     'IA LOCALE SUR L\'APPAREIL :',
     '  - Publiez en HTTPS, choisissez Qwen3 local dans le panneau IA,',

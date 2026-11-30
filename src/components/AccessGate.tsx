@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Check, Clock, KeyRound, MessageCircle, Sparkles, Trash2, User } from 'lucide-react';
-import { verifyAccessCode, cleanCode } from '../utils/license';
-import { isAccessCode, formatSimpleCode, cleanSimpleCode, planOfCode, CODE_VALIDITY_DAYS } from '../utils/simpleCode';
+import { isLegacyActivationCode, verifySignedLicense } from '../utils/license';
+import { activateLegacyCode, legacyActivationErrorMessage } from '../utils/legacyActivation';
+import { isSixDigitLegacyLicenseCode } from '../utils/legacyLicense';
+import { CODE_VALIDITY_DAYS } from '../utils/simpleCode';
+import { verifyLicenseOnline } from '../utils/licenseServer';
 import { PLANS as PLAN_CATALOG, SubscriptionPlan } from '../utils/subscription';
 import { saveActivation } from '../utils/userProfile';
 import { openWhatsApp, WHATSAPP_DISPLAY } from '../utils/contact';
@@ -118,36 +121,53 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
       setError('Veuillez saisir votre nom complet (il est enregistré avec votre code d\'accès).');
       return;
     }
-    if (!code.trim()) { setError('Veuillez saisir votre code d\'accès (6 chiffres).'); return; }
+    if (!code.trim()) { setError('Veuillez saisir votre code à six chiffres ou coller le code signé reçu.'); return; }
 
     setChecking(true);
     try {
-      // 1) Nouveau système simple : 6 chiffres, validé 100 % hors-ligne (aucun serveur).
-      const okSimple = isAccessCode(code);
-
-      // 2) Compatibilité : anciens codes personnels (16 caractères hexa) liés au nom.
-      const okLegacy = !okSimple ? await verifyAccessCode(name.trim(), code) : false;
-
-      if (!okSimple && !okLegacy) {
-        setError('Code incorrect. Vérifiez les 6 chiffres reçus, puis contactez l’équipe d’activation si besoin.');
+      if (isSixDigitLegacyLicenseCode(code)) {
+        const outcome = await activateLegacyCode(name.trim(), code);
+        if (outcome.status !== 'activated') {
+          setError(legacyActivationErrorMessage(outcome));
+          return;
+        }
+        onActivated();
         return;
       }
 
-      // v36 : un code reste valable après chaque mise à jour. Il n'est refusé
-      // que s'il a été RETIRÉ ou SUPPRIMÉ par le Super Administrateur.
-      const finalCode = okSimple ? formatSimpleCode(code) : cleanCode(code);
-      const status = codeStatus(finalCode);
+      const license = await verifySignedLicense(name.trim(), code);
+      if (!license) {
+        setError(isLegacyActivationCode(code)
+          ? 'Ce code appartient à l’ancien format 6 chiffres et ne peut plus être vérifié de façon sûre. Demandez un nouveau code signé à l’équipe d’activation.'
+          : 'Code signé invalide, expiré ou associé à un autre nom. Vérifiez le code reçu et le nom saisi.');
+        return;
+      }
+
+      const status = codeStatus(license.code);
       if (!status.valid) {
         setError(status.reason === 'supprime'
-          ? "Ce code d’accès n’est plus valide. Contactez l’équipe d’activation pour en recevoir un nouveau."
-          : "Ce code d’accès a été retiré. Contactez l’équipe d’activation pour obtenir de l’aide.");
+          ? 'Ce code d’accès n’est plus valide. Contactez l’équipe d’activation pour en recevoir un nouveau.'
+          : 'Ce code d’accès a été retiré. Contactez l’équipe d’activation pour obtenir de l’aide.');
         return;
       }
 
-      saveActivation(name.trim(), finalCode);
+      const onlineStatus = await verifyLicenseOnline(license.code);
+      if (onlineStatus === 'revoked' || onlineStatus === 'not_found') {
+        setError(onlineStatus === 'revoked'
+          ? 'Ce code a été révoqué. Contactez l’équipe d’activation pour obtenir de l’aide.'
+          : 'Ce code n’apparaît pas dans le registre sécurisé. Contactez l’équipe d’activation avant de réessayer.');
+        return;
+      }
+
+      saveActivation(name.trim(), license.code, license.plan);
       onActivated();
-    } catch {
-      setError('Une erreur est survenue. Réessayez.');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      setError(reason === 'LICENSE_PUBLIC_KEY_NOT_CONFIGURED'
+        ? 'La vérification des nouveaux codes n’est pas configurée dans cette version. Mettez l’application à jour ou contactez l’équipe d’activation.'
+        : reason === 'WEBCRYPTO_UNAVAILABLE'
+          ? 'Ce navigateur ne prend pas en charge la vérification sécurisée. Mettez-le à jour ou ouvrez l’application dans un navigateur récent.'
+          : 'Impossible de vérifier le code pour le moment. Réessayez.');
     } finally {
       setChecking(false);
     }
@@ -185,9 +205,6 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
   }
 
   const admins = getAdminContacts();
-  // Détection de la formule pendant la saisie du code (v31)
-  const codeValid = code.length === 6 && isAccessCode(code);
-  const detectedPlan = codeValid ? planOfCode(code) : null;
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#f7f3e8] text-slate-950">
@@ -294,7 +311,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
             <div className="mb-3 flex items-start justify-between gap-2">
               <div>
                 <p className="font-black uppercase text-emerald-950">Contactez l’équipe d’activation MSP</p>
-                <p className="mt-1 text-sm text-slate-700">Pour obtenir votre code d’activation à 6 chiffres, envoyez une demande WhatsApp à l’équipe MSP.</p>
+                <p className="mt-1 text-sm text-slate-700">Pour recevoir votre code signé MSP1, envoyez une demande WhatsApp à l’équipe MSP.</p>
               </div>
               <span className="rounded-lg bg-[#006b4f] px-3 py-1 text-xs font-black text-white" data-testid="bandeau-tarifs">
                 {PLAN_ORDER.map((id) => PLAN_CATALOG[id].price).join(' / ')} FCFA / an
@@ -318,7 +335,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
           </div>
 
           {/*
-            v55 — ESSAI GRATUIT DE 6 HEURES.
+            ESSAI GRATUIT DE 2 HEURES.
             Place AVANT le champ du code : un prospect qui n'a pas encore
             de code doit pouvoir entrer immediatement dans l'application.
           */}
@@ -372,33 +389,23 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
             <p className="mb-3 font-black uppercase text-slate-800">Entrez votre code d'abonnement</p>
             <div className="space-y-3">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Code d'accès (6 chiffres) *</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Code à six chiffres ou code signé MSP1 *</label>
                 <div className="relative">
-                  <KeyRound className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+                  <KeyRound className="absolute left-3 top-3 h-5 w-5 text-gray-400" />
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={code ? formatSimpleCode(code) : ''}
-                    onChange={e => setCode(cleanSimpleCode(e.target.value))}
-                    placeholder="Ex : 783 423"
-                    maxLength={7}
-                    className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-widest"
+                    inputMode="text"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    value={code}
+                    onChange={e => setCode(e.target.value.slice(0, 1024))}
+                    placeholder="Saisissez les 6 chiffres ou collez le code MSP1"
+                    maxLength={1024}
+                    className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 font-mono text-sm"
                   />
                 </div>
-                <p className="mt-1 text-xs text-slate-500">Votre code compte 6 chiffres. Il est valable sur tous les appareils, sans connexion.</p>
-                {/* Le libelle vient du catalogue : « pro » s'affiche donc aussi. */}
-                {detectedPlan && (
-                  <p
-                    data-testid="formule-detectee"
-                    className={`mt-1 rounded-lg px-2 py-1 text-xs font-bold ${
-                      detectedPlan === 'complet' || detectedPlan === 'ecole-primaire' || detectedPlan === 'ecole-complete'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : detectedPlan === 'pro' ? 'bg-indigo-100 text-indigo-800'
-                          : 'bg-amber-100 text-amber-800'}`}
-                  >
-                    ✓ Formule détectée : {PLAN_CATALOG[detectedPlan].label.toUpperCase()}
-                  </p>
-                )}
+                <p className="mt-1 text-xs text-slate-500">Un code à six chiffres est vérifié en ligne une seule fois, avec le nom du bénéficiaire; l’accès enregistré fonctionne ensuite hors ligne jusqu’à son échéance. Un code MSP1 signé reste vérifiable hors connexion.</p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Nom complet (obligatoire) *</label>
@@ -410,10 +417,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
               </div>
               {/* Chrono d'expiration : le code est valable 1 AN */}
               <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800">
-                ⏳ <strong>Chrono d'expiration :</strong> ce code d'accès est valable
-                <strong> 1 an ({CODE_VALIDITY_DAYS} jours)</strong> à partir de l'activation.
-                Le compte à rebours démarre dès que vous activez ; à l'échéance,
-                contactez l’équipe d’activation pour le renouveler.
+                ⏳ <strong>Échéance :</strong> pour les anciens codes à six chiffres, la date enregistrée par l’équipe est respectée. Pour un code MSP1, l’accès local dure <strong>{CODE_VALIDITY_DAYS} jours</strong> à partir de l’activation. À l’échéance, contactez l’équipe pour renouveler.
               </div>
               {error && <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-600">{error}</p>}
               <button onClick={handleActivate} disabled={checking} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#006b4f] py-4 font-black text-white disabled:opacity-50">

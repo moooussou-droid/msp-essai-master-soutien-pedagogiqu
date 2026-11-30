@@ -6,6 +6,7 @@ import {
   getFileIcon, formatFileSize, getYouTubeId, openResourceFile,
 } from '../utils/resourcesDB';
 import { hasAdminRole } from '../utils/adminSession';
+import { canPreviewResourceAsImage, safeExternalHttpUrl } from '../utils/resourceFileSafety';
 
 type AccentName = 'emerald' | 'red' | 'amber' | 'blue';
 
@@ -72,8 +73,9 @@ export default function ResourceFiles({ category, accent, refreshKey = 0 }: Prop
       alert('Veuillez sélectionner un fichier.');
       return;
     }
-    if (mode === 'link' && !url.trim()) {
-      alert('Veuillez saisir un lien (URL).');
+    const safeUrl = mode === 'link' ? safeExternalHttpUrl(url) : null;
+    if (mode === 'link' && !safeUrl) {
+      alert('Saisissez un lien HTTP ou HTTPS valide, sans identifiants intégrés.');
       return;
     }
 
@@ -94,7 +96,7 @@ export default function ResourceFiles({ category, accent, refreshKey = 0 }: Prop
         base.size = file.size;
         base.blob = file;
       } else if (mode === 'link') {
-        base.url = url.trim();
+        base.url = safeUrl!;
       }
 
       await addResource(base);
@@ -160,7 +162,8 @@ export default function ResourceFiles({ category, accent, refreshKey = 0 }: Prop
       ) : (
         <div className="space-y-2">
           {items.map((item) => {
-            const ytId = item.kind === 'link' && item.url ? getYouTubeId(item.url) : null;
+            const safeUrl = item.kind === 'link' ? safeExternalHttpUrl(item.url) : null;
+            const ytId = safeUrl ? getYouTubeId(safeUrl) : null;
             return (
               <div key={item.id} className="bg-white rounded-xl shadow p-3 flex items-center gap-3">
                 <div className="text-3xl shrink-0">
@@ -181,7 +184,7 @@ export default function ResourceFiles({ category, accent, refreshKey = 0 }: Prop
                   {item.kind === 'file' ? (
                     <button
                       onClick={() => {
-                        if ((item.mimeType || '').startsWith('image/')) setPreview(item);
+                        if (canPreviewResourceAsImage(item.mimeType)) setPreview(item);
                         else openResourceFile(item);
                       }}
                       className={`${accentLight} ${accentText} p-2 rounded-lg`}
@@ -197,9 +200,9 @@ export default function ResourceFiles({ category, accent, refreshKey = 0 }: Prop
                     >
                       <Play className="w-5 h-5" />
                     </button>
-                  ) : (
+                  ) : safeUrl ? (
                     <a
-                      href={item.url}
+                      href={safeUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className={`${accentLight} ${accentText} p-2 rounded-lg`}
@@ -207,6 +210,8 @@ export default function ResourceFiles({ category, accent, refreshKey = 0 }: Prop
                     >
                       <Play className="w-5 h-5" />
                     </a>
+                  ) : (
+                    <span className="rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700" title="URL non autorisée">Bloqué</span>
                   )}
                   {canAdd && (
                     <button

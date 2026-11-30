@@ -30,6 +30,12 @@ function ok(cond: boolean, label: string, detail = '') {
 }
 function section(t: string) { console.log(`\n═══ ${t} ═══`); }
 
+/** Version du cache applicatif, sans confondre le cache séparé des poids LLM. */
+function pwaCacheVersion(source: string): number {
+  const match = source.match(/const\s+CACHE_NAME\s*=\s*['"]master-soutien-v(\d+)/);
+  return match ? Number(match[1]) : 0;
+}
+
 // ---------- Helpers ----------
 function makeSubject(id: string, name: string, obtenerMax: number, perfMax: number, order = 0): Subject {
   return { id, name, noteObtenueMax: obtenerMax, notePerfectionnementMax: perfMax, order };
@@ -319,7 +325,7 @@ section('8bis. IA en ligne — passerelle multi-fournisseurs et consentement');
   const { buildLessonPrompt, generateLessonPlan } = await import('../src/utils/aiLessonGenerator');
   const { getAIProviderCatalogue } = await import('../server/aiGateway.js');
   const providerIds = getAIProviderCatalogue().map(provider => provider.id);
-  for (const provider of ['openai', 'anthropic', 'mistral', 'perplexity', 'gemini', 'deepseek']) {
+  for (const provider of ['openai', 'anthropic', 'perplexity', 'gemini', 'deepseek', 'copilot']) {
     ok(providerIds.includes(provider), `Passerelle déclarée pour ${provider}`);
   }
   ok(!providerIds.includes('openai-key'), 'Aucune authentification IA par anciennes clés navigateur');
@@ -1719,13 +1725,19 @@ section('29. Déploiement Vercel — vercel.json + guide : fini le « 404: NOT_F
   // --- vercel.json à la racine du projet (déploiement Git) ---
   ok(fs12.existsSync('vercel.json'), 'Vercel : vercel.json présent à la racine du projet');
   const vjson = fs12.existsSync('vercel.json') ? JSON.parse(fs12.readFileSync('vercel.json', 'utf8')) : {};
-  ok(Array.isArray(vjson.rewrites) && vjson.rewrites.length > 0, 'Vercel : tableau rewrites présent');
-  ok(vjson.rewrites?.some((r: any) => r.source === '/(.*)' && r.destination === '/index.html'), 'Vercel : règle « /(.*) → /index.html » (toutes les routes SPA)');
+  const appRouter29 = read('src/App.tsx');
+  const postbuild29 = read('scripts/postbuild.mjs');
+  ok(vjson.outputDirectory === 'dist' && appRouter29.includes('<HashRouter>'),
+    'Vercel : HashRouter et sortie dist — les routes utilisent le fragment URL, sans rewrite serveur');
+  ok(!Array.isArray(vjson.rewrites)
+    && postbuild29.includes("copyFileSync(join(DIST, 'index.html'), join(DIST, '404.html'))"),
+    'Vercel : le build crée 404.html comme repli statique plutôt qu’une règle rewrites');
 
   // --- vercel.json dans public/ (copié dans dist/ au build → glisser-déposer) ---
   ok(fs12.existsSync('public/vercel.json'), 'Vercel : public/vercel.json présent (sera copié dans dist/)');
   const pjson = fs12.existsSync('public/vercel.json') ? JSON.parse(fs12.readFileSync('public/vercel.json', 'utf8')) : {};
-  ok(pjson.rewrites?.some((r: any) => r.source === '/(.*)' && r.destination === '/index.html'), 'Vercel : même règle dans la copie déployable');
+  ok(!Array.isArray(pjson.rewrites) && pjson.cleanUrls === false && pjson.trailingSlash === false,
+    'Vercel : la copie statique n’exige pas de rewrite serveur (navigation par HashRouter)');
 
   // --- Guide : méthode Vercel explicite (contrairement à l’ancienne version) ---
   const guide2 = read('GUIDE-PUBLICATION-LIEN.md');
@@ -1840,9 +1852,15 @@ section('31. Publication simplifiée — assistant « npm run deploy:check »');
     'L’assistant vérifie les fichiers de publication (index.html, sw.js, _redirects)');
   ok(script.includes('build:lowmem') && script.includes('DEPLOY') && script.includes('./assets/main-'),
     'L’assistant vérifie dist/ et deploy/, et que le bundle construit est chargé');
-  ok(script.includes('netlify.com/drop'), 'Assistant : étapes Netlify Drop affichées');
-  ok(script.includes('vercel.com') && script.includes('404: NOT_FOUND'),
-    'Assistant : étapes Vercel + piège du 404 expliqué');
+  ok(script.includes('OPTION B — PUBLICATION STATIQUE (Netlify, Vercel Drop ou dossier deploy/)')
+    && script.includes('publiez le contenu de deploy/')
+    && read('GUIDE-PUBLICATION-LIEN.md').includes('https://app.netlify.com/drop'),
+    'Assistant : mode statique et accès Netlify Drop documentés avec le contenu de deploy/');
+  ok(script.includes('OPTION A — FOURNISSEURS IA DISTANTS sur Vercel')
+    && script.includes('OPTION C — Vercel CLI')
+    && read('GUIDE-PUBLICATION-LIEN.md').includes('404: NOT_FOUND')
+    && read('GUIDE-PUBLICATION-LIEN.md').includes('404.html'),
+    'Assistant et guide : publication Vercel statique/API distinguée, repli 404 documenté');
 
   const guide3 = read('GUIDE-PUBLICATION-LIEN.md');
   ok(guide3.includes('deploy:check'), 'Guide : la méthode « 1 commande » (deploy:check) documentée en tête');
@@ -2149,20 +2167,21 @@ section('37. Accès SIMPLE : codes 6 chiffres, sans serveur (v28)');
   const gate = read37('src/components/AccessGate.tsx');
   ok(!gate.includes('licenseServer') && !gate.includes('verifyLicenseOnline') && !gate.includes('isServerLicensingEnabled'),
     'AccessGate : plus AUCUN appel au serveur de licences (fin du « code non reconnu par le serveur »)');
-  ok(gate.includes('isAccessCode(code)'), 'AccessGate : le code 6 chiffres est validé localement (isAccessCode)');
-  ok(gate.includes('inputMode="numeric"') && gate.includes('maxLength={7}') && gate.includes('formatSimpleCode(code)'),
-    'AccessGate : champ unique de 6 chiffres (clavier numérique, espace automatique)');
+  ok(gate.includes('verifySignedLicense(name.trim(), code)'), 'AccessGate : le jeton MSP1 est vérifié par signature hors ligne');
+  ok(gate.includes('maxLength={1024}') && gate.includes('Code signé MSP1'),
+    'AccessGate : champ de collage du code signé complet');
   ok(gate.includes('Nom complet (obligatoire) *'), 'AccessGate : le nom complet est OBLIGATOIRE (le client l\'envoie toujours)');
   ok(gate.includes("if (!name.trim())"), 'AccessGate : refus si le nom complet est vide');
   const admin = read37('src/components/AdminDashboardScreen.tsx');
   ok(!admin.includes('generateAccessCode') && !admin.includes('generateStrongPassword') && !admin.includes('credentialType'),
     'Admin : générateur complexe supprimé (plus de mot de passe fort / type admin-user)');
-  ok(admin.includes('generateSimpleCodes(5, codePlan)'), 'Admin : bouton « Générer 5 codes » (simples, 6 chiffres)');
+  ok(admin.includes('generateLicenses(credentialOwner.trim(), codePlan, 5)'), 'Admin : génération côté serveur de cinq codes signés');
   ok(!admin.includes('getMasterCode') && !admin.includes('setMasterCode') && !admin.includes('Code maître'),
-    'Admin : le code maître 6 chiffres a été retiré (le code général reste le mot de passe administrateur)');
-  ok(admin.includes('ADMIN_PASSWORD'), 'Admin : le code général (mot de passe administrateur) est toujours utilisé, inchangé');
-  ok(admin.includes('sendCodeByWhatsApp') && admin.includes('formatSimpleCode(item.value)'),
-    'Admin : envoi WhatsApp du code au format « 783 420 »');
+    'Admin : aucun code maître local');
+  ok(admin.includes("fetch('/api/admin/session'") && !admin.includes('ADMIN_PASSWORD'),
+    'Admin : la connexion principale passe par le serveur, sans secret client');
+  ok(admin.includes('sendCodeByWhatsApp') && admin.includes('item.value'),
+    'Admin : envoi WhatsApp du jeton signé complet');
   ok(!scSrc0.includes('fetch(') && !scSrc0.includes('import('),
     'simpleCode : module 100 % local, aucune dépendance réseau');
 }
@@ -2237,17 +2256,18 @@ section('39. Code général inchangé + code personnel par administrateur (v30)'
   const read39 = (p: string) => fs39.readFileSync(path39.join(process.cwd(), p), 'utf8');
 
   const cfg = read39('src/utils/adminConfig.ts');
-  ok(cfg.includes('ADMIN_PASSWORD') && cfg.includes('MSP-Catalyste@@007-2026'),
-    'Code général : mot de passe administrateur unique et à jour (v34)');
+  ok(!cfg.includes('ADMIN_PASSWORD') && !cfg.includes('LICENSE_SECRET'),
+    'Configuration client : aucun mot de passe admin ni secret HMAC');
   const admin39 = read39('src/components/AdminDashboardScreen.tsx');
-  ok(admin39.includes('input === ADMIN_PASSWORD'), 'Admin : le code général reste la clé de l\'administrateur principal (login)');
+  ok(admin39.includes("fetch('/api/admin/session'") && !admin39.includes('input === ADMIN_PASSWORD'),
+    'Admin : le mot de passe principal est vérifié par le serveur');
   ok(!admin39.includes('Code maître') && !read39('src/utils/simpleCode.ts').includes('msp_master_access'),
     'Admin : le « code maître » 6 chiffres introduit par erreur a été retiré — rien ne remplace le code général');
   const gate39 = read39('src/components/AccessGate.tsx');
   ok(gate39.includes("if (!name.trim())") && gate39.includes('Nom complet (obligatoire) *'),
     'Utilisateur : le nom complet est à nouveau obligatoire à l\'activation (seul le code passe à 6 chiffres)');
-  ok(gate39.includes('isAccessCode(code)') && !gate39.includes('getMasterCode'),
-    'Utilisateur : validation locale des 6 chiffres, sans aucun code maître');
+  ok(gate39.includes('verifySignedLicense(name.trim(), code)') && !gate39.includes('getMasterCode'),
+    'Utilisateur : validation locale de la signature MSP1, sans secret partagé');
 
   ok(admin39.includes('accessCode?: string') && admin39.includes('accessCodeExpiresAt?: number'),
     'Équipe : chaque membre peut porter un code personnel + sa date d\'expiration');
@@ -2291,7 +2311,7 @@ section('40. Tarification : 999 FCFA/an (Essentiel) et 1500 FCFA/an (Complet) (v
     `Génération « Complet » : 5 codes valides commençant par 1 (ex. ${com[0]})`);
   ok(ess.every((c: string) => sc.planOfCode(c) === 'essentiel') && com.every((c: string) => sc.planOfCode(c) === 'complet'),
     'planOfCode : « 9… » → Essentiel, « 1… » → Complet (lu dans le code, aucun serveur)');
-  ok(sc.planOfCode('783423') === 'complet', 'planOfCode : un code antérieur à la tarification est traité en Complet');
+  ok(sc.planOfCode('345678') === 'complet', 'planOfCode : un ancien préfixe non attribué reste traité en Complet');
 
   const sub = await import('../src/utils/subscription');
   ok(sub.PLANS.essentiel.price === 999 && sub.PLANS.complet.price === 1500,
@@ -2637,12 +2657,11 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   ok(inst43.includes('beforeinstallprompt'), 'Android : bouton d\'installation natif conservé');
   ok(app43.includes('<InstallPrompt />'), 'Installation : la bannière est affichée dans l\'application');
 
-  // d) CODE D'ACCÈS GLOBAL
+  // d) LES SECRETS ADMIN NE DOIVENT PLUS ÊTRE LIVRÉS AU CLIENT
   const cfg43 = await import('../src/utils/adminConfig');
-  ok(cfg43.ADMIN_PASSWORD === 'MSP-Catalyste@@007-2026', 'Code d\'accès global mis à jour : MSP-Catalyste@@007-2026');
-  ok(!read43('src/utils/adminConfig.ts').includes('ADMIN-Catalyste@@04-2026'), 'Code d\'accès : l\'ancien code n\'est plus accepté');
+  ok(!('ADMIN_PASSWORD' in cfg43) && !('LICENSE_SECRET' in cfg43), 'Configuration client sans secrets d\'administration');
   const adminGuards = [
-    ['AdminDashboardScreen', 'ADMIN_PASSWORD'], ['AdminScreen', 'ADMIN_PASSWORD'],
+    ['AdminDashboardScreen', "fetch('/api/admin/session'"], ['AdminScreen', '/admin-dashboard'],
     ['EnrollmentScreen', 'hasAdminRole'], ['StaffEnrollmentScreen', 'hasAdminRole'],
     ['KnowledgeHubScreen', 'hasAdminRole'], ['KidsDictionaryScreen', 'hasAdminRole'],
     ['ClassDocumentsScreen', 'hasAdminRole'], ['ResourceFiles', 'hasAdminRole'],
@@ -2751,25 +2770,29 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
 
   const prep = mods.APP_MODULES.find((m: any) => m.path === '/preparation-classe')!;
   const prepSubs = prep.subModules.map((x: any) => x.title);
+  const ficheAgent45 = prep.subModules.find((x: any) => x.path === '/assistant-ia');
+  const conversation45 = prep.subModules.find((x: any) => x.path === '/assistant-ia-en-ligne');
   ok(prepSubs.includes("Programme d'études"), 'Préparation : Programme d\'études');
   ok(prepSubs.includes('Planification annuelle'), 'Préparation : Planification annuelle');
   ok(prepSubs.includes('Fiches pédagogiques / Préparation'), 'Préparation : Fiches pédagogiques');
-  ok(prepSubs.includes('Générateur IA avancé de fiches'), 'Préparation : Générateur IA avancé accessible');
-  ok(prepSubs.includes('Agent IA Master Soutien Pédagogique'),
-     'Préparation : Agent IA Master Soutien Pédagogique accessible');
-  ok(prep.subModules.filter((x: any) => x.comingSoon).length === 0,
-     'Les outils IA de préparation ne sont plus marqués « À venir »');
-  ok(prep.subModules.length === 5, 'Préparation de classe : exactement 5 sous-modules');
+  ok(!!ficheAgent45 && ficheAgent45.comingSoon === true
+    && /temporairement indisponible/i.test(ficheAgent45.title),
+    'Préparation : la génération guidée de fiches par IA est annoncée indisponible');
+  ok(!!conversation45 && conversation45.path === '/assistant-ia-en-ligne'
+    && !conversation45.comingSoon && /conversationnel/i.test(conversation45.title),
+    'Préparation : le chat IA conversationnel reste accessible séparément');
+  ok(JSON.stringify(prep.subModules.filter((x: any) => x.comingSoon).map((x: any) => x.path))
+      === JSON.stringify(['/assistant-ia']),
+     'Préparation : seul le parcours de génération de fiches est temporairement indisponible');
+  ok(prep.subModules.length === 6, 'Préparation de classe : 6 sous-modules, dont le chat IA distinct');
 
   const part = mods.APP_MODULES.find((m: any) => m.path === '/espace-partenariat')!;
   const partSubs = part.subModules.map((x: any) => x.title);
   ok(partSubs.includes('Annonces / Recrutement') && partSubs.includes('Publicités'),
      'Partenariat : annonces + publicités en sous-modules');
-  // v39 : +3 sous-modules d'Éducation à la vie (11 → 14).
-  // v47 : +1 (releve des effectifs cantine) +4 (boite a outils) = 27.
-  // Historique : v48 = 29 ; v49 = 31 ; v52 = 39 ; v58 = 41.
-  // v67 ajoute les fonctions Maternelle/Photos ; v68 ajoute les arts oraux.
-  ok(mods.totalSubModules() === 50, `Total sous-modules = 50 (obtenu ${mods.totalSubModules()})`);
+  // Les versions récentes ajoutent notamment les arts oraux, les outils maternelle,
+  // le studio photo et le chat IA conversationnel : le catalogue actuel en compte 51.
+  ok(mods.totalSubModules() === 51, `Total sous-modules = 51 (obtenu ${mods.totalSubModules()})`);
 
   const appSrc = read42('src/App.tsx');
   for (const r of ['/enrolement', '/orientation', '/preparation-classe', '/espace-partenariat']) {
@@ -3047,23 +3070,30 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
 
   // --- 47.1 Renommage ---
   const mods47 = read47('src/utils/appModules.ts');
-  ok(mods47.includes('Agent IA Master Soutien Pédagogique'),
-     'Agent IA Master Soutien Pédagogique nommé dans le catalogue');
+  ok(mods47.includes("title: 'Assistant IA conversationnel — local et en ligne'")
+    && mods47.includes("title: 'Préparation de fiches par IA — temporairement indisponible'")
+    && mods47.includes('comingSoon: true'),
+     'Catalogue : distingue le chat conversationnel disponible du générateur de fiches suspendu');
   ok(!mods47.includes("title: 'Assistant pédagogique IA (conversation)'"),
      'L’ancien intitulé « Assistant pédagogique IA » a disparu');
 
   // --- 47.2 Activation des outils IA de préparation ---
   const am = await import('../src/utils/appModules');
-  ok(!am.isComingSoon('/assistant-ia'), 'Agent IA pédagogique accessible');
+  ok(am.isComingSoon('/assistant-ia'), 'Préparation de fiches par IA marquée temporairement indisponible');
   ok(!am.isComingSoon('/generateur-fiches-ia'), 'Générateur IA avancé accessible');
   ok(!am.isComingSoon('/programmes'), 'Les autres sous-modules restent disponibles');
-  ok(am.comingSoonPaths().length === 0, 'Aucun sous-module IA de préparation ne reste « À venir »');
+  ok(JSON.stringify(am.comingSoonPaths()) === JSON.stringify(['/assistant-ia']),
+     'Le seul sous-module indisponible est la préparation de fiches par IA');
   const app47 = read47('src/App.tsx');
-  ok(app47.includes('<AILessonGeneratorScreen />') && app47.includes('<AIAssistantChatScreen />'),
-     'Les routes chargent le générateur et l’agent IA fonctionnels');
+  ok(app47.includes('path="/assistant-ia" element={<ComingSoonScreen')
+    && app47.includes('path="/generateur-fiches-ia" element={<ComingSoonScreen')
+    && app47.includes('path="/assistant-ia-en-ligne" element={<AIOnlineChatScreen />'),
+     'Routes : génération de fiches suspendue, chat IA conversationnel toujours ouvert');
   const modScreen = read47('src/components/ModuleScreen.tsx');
-  ok(modScreen.includes('À VENIR') && modScreen.includes('cursor-not-allowed'),
-     'Les tuiles « À venir » ne sont pas cliquables');
+  const disabledModuleRender47 = modScreen.split('if (sub.comingSoon) {')[1]?.split('\n\n            return (')[0] || '';
+  ok(disabledModuleRender47.includes('<div') && disabledModuleRender47.includes('aria-disabled="true"')
+    && disabledModuleRender47.includes('cursor-not-allowed') && !disabledModuleRender47.includes('<Link'),
+     'Les sous-modules temporairement indisponibles sont rendus non cliquables');
 
   // --- 47.3 Quiz : phrases interrogatives ---
   const kq = await import('../src/utils/kidsQuiz');
@@ -4728,7 +4758,7 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
      'Accueil : chaque module de la boucle recoit bien son lien');
 
   /* Chaque sous-module doit etre liste par son module parent. */
-  ok(mods60.totalSubModules() === 50, `Modules : 50 sous-modules (obtenu ${mods60.totalSubModules()})`);
+  ok(mods60.totalSubModules() === 51, `Modules : 51 sous-modules (obtenu ${mods60.totalSubModules()})`);
 
   /*
    * LISIBILITE DES EN-TETES (bug v51).
@@ -4864,7 +4894,7 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
     ok(app61.includes(`path="${r}"`), `Vie scolaire : route ${r} declaree`);
   }
   ok(app61.includes('to="/vie-scolaire"'), 'Vie scolaire : atteignable depuis l accueil');
-  ok(mods61.totalSubModules() === 50, `Vie scolaire : 50 sous-modules (obtenu ${mods61.totalSubModules()})`);
+  ok(mods61.totalSubModules() === 51, `Vie scolaire : 51 sous-modules (obtenu ${mods61.totalSubModules()})`);
 
   /* Les nouvelles donnees DOIVENT etre sauvegardees, sinon elles seraient
      perdues lors d'une restauration. */
@@ -4947,19 +4977,46 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   ok(SUB.isProPath('/paiements/') && SUB.isProPath('/paiements?x=1'),
      'Pro : slash final et parametres geres');
 
-  /* Le plan doit survivre au stockage : un abonne Pro ne doit pas etre
-     silencieusement retrograde en Complet. */
-  const up62 = read62('src/utils/userProfile.ts');
-  ok(/a\.plan === 'pro' \? 'pro'/.test(up62),
-     'Pro : le plan est conserve a la relecture de l activation');
-  ok(up62.includes("a.plan !== 'pro'"), 'Pro : la migration reconnait le plan Pro');
-  ok(/p === 'complet' \|\| p === 'pro'/.test(up62),
-     'Pro : hasFullAccess inclut Pro (sinon perte de fonctions payees)');
+  /* Relecture réelle du profil : migration et accès doivent préserver Pro. */
+  const savedLocalStorage62 = (globalThis as any).localStorage;
+  const activationStore62: Record<string, string> = {};
+  (globalThis as any).localStorage = {
+    getItem: (key: string) => activationStore62[key] ?? null,
+    setItem: (key: string, value: string) => { activationStore62[key] = value; },
+    removeItem: (key: string) => { delete activationStore62[key]; },
+  };
+  try {
+    const profile62 = await import('../src/utils/userProfile');
+    const now62 = Date.now();
+    const legacyPro62 = {
+      activated: true, name: 'Client Pro', code: codePro, activatedAt: now62, plan: 'pro',
+    };
+    (globalThis as any).localStorage.setItem('msp_activation', JSON.stringify(legacyPro62));
+    const migratedPro62 = profile62.getActivation();
+    ok(migratedPro62?.plan === 'pro' && Number.isFinite(migratedPro62?.expiresAt),
+      'Pro : migration d’une activation sans échéance conserve la formule');
+    (globalThis as any).localStorage.setItem('msp_activation', JSON.stringify({
+      ...legacyPro62, expiresAt: now62 + 86_400_000,
+    }));
+    const chronoPro62 = profile62.getActivationChrono();
+    ok(chronoPro62.plan === 'pro' && chronoPro62.active && !chronoPro62.expired,
+      'Pro : le plan reste Pro après relecture d’une activation active');
+    ok(profile62.hasFullAccess() && profile62.hasProAccess(),
+      'Pro : une activation Pro conserve les accès Complet et Pro');
+  } finally {
+    if (savedLocalStorage62 === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = savedLocalStorage62;
+  }
 
   /* Le SA doit pouvoir vendre le plan : ecran d administration. */
   const admin62 = read62('src/components/AdminDashboardScreen.tsx');
-  ok(admin62.includes("pid === 'pro' ? '« 2 »'"), 'Admin : le prefixe « 2 » est explique');
-  ok(admin62.includes('PRO — 2500 FCFA/an'), 'Admin : la formule Pro est presentee');
+  ok(admin62.includes('codePrefixOfPlan(pid)')
+    && admin62.includes('Code commençant par « {codePrefixOfPlan(pid)} »'),
+    'Admin : le préfixe affiché est lu depuis le mapping commun des formules');
+  ok(admin62.includes('(Object.keys(PLANS) as SubscriptionPlan[]).map((pid) =>')
+    && admin62.includes('{PLANS[pid].label}')
+    && admin62.includes('PLANS[pid].includes.slice(0, 2)'),
+    'Admin : les formules, dont Pro et École, viennent du catalogue unique');
   ok(admin62.includes('PLANS[codePlan].price'), 'Admin : le tarif suit la formule choisie');
 
   const upg62 = read62('src/components/UpgradeScreen.tsx');
@@ -5032,9 +5089,9 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   ok(!gate63.includes('999 ou 1500'), 'Accueil : le bandeau ne mentionne plus deux formules');
 
   /* Les trois forfaits sont proposes, dans l'ordre croissant de prix. */
-  ok(/PLAN_ORDER[^=]*=\s*\[\s*'essentiel',\s*'complet',\s*'pro'\s*\]/.test(gate63),
-     'Accueil : les 3 forfaits sont presentes du moins cher au plus complet');
-  for (const id of ['essentiel', 'complet', 'pro']) {
+  ok(/PLAN_ORDER[^=]*=\s*\[\s*'essentiel',\s*'complet',\s*'pro',\s*'ecole-primaire',\s*'ecole-complete'\s*\]/.test(gate63),
+     'Accueil : les 5 forfaits sont presentes dans l’ordre de prix croissant');
+  for (const id of ['essentiel', 'complet', 'pro', 'ecole-primaire', 'ecole-complete']) {
     ok(gate63.includes(`forfait-${id}`) || gate63.includes('forfait-${id}'),
        `Accueil : le forfait ${id} est rendu`);
   }
@@ -5054,14 +5111,16 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   /* Coherence des tarifs affiches avec le catalogue. */
   ok(SUB63.PLANS.essentiel.price === 999
     && SUB63.PLANS.complet.price === 1500
-    && SUB63.PLANS.pro.price === 2500,
-     'Accueil : les trois tarifs 999 / 1500 / 2500 sont ceux du catalogue');
-  ok(Object.keys(SUB63.PLANS).length === 3, 'Catalogue : exactement trois formules');
+    && SUB63.PLANS.pro.price === 2500
+    && SUB63.PLANS['ecole-primaire'].price === 6000
+    && SUB63.PLANS['ecole-complete'].price === 10000,
+     'Accueil : les cinq tarifs 999 / 1500 / 2500 / 6000 / 10000 viennent du catalogue');
+  ok(Object.keys(SUB63.PLANS).length === 5, 'Catalogue : exactement cinq formules');
 }
 
 // ============================================================
 {
-  section('64. v55 — version d essai gratuite de 10 heures');
+  section('64. version d essai gratuite de 2 heures et restriction des telechargements');
   // ============================================================
   const { createRequire: cr64 } = await import('module');
   const req64 = cr64(import.meta.url);
@@ -5085,21 +5144,37 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   const H = 3_600_000;
   const T0 = 1_800_000_000_000;
 
-  ok(T.TRIAL_HOURS === 10, 'Essai : duree de 10 heures');
-  ok(T.TRIAL_DURATION_MS === 10 * H, 'Essai : 10 h converties en millisecondes');
+  ok(T.TRIAL_HOURS === 2, 'Essai : duree de 2 heures');
+  ok(T.TRIAL_DURATION_MS === 2 * H, 'Essai : 2 h converties en millisecondes');
   ok(T.trialGrantsAccess(T0) === false, 'Essai : aucun acces avant demarrage');
 
   const s64 = T.startTrial('KOFFI Jean', T0)!;
-  ok(!!s64 && s64.expiresAt === T0 + 10 * H, 'Essai : echeance a +10 h');
+  ok(!!s64 && s64.expiresAt === T0 + 2 * H, 'Essai : echeance a +2 h');
   ok(T.trialGrantsAccess(T0) === true, 'Essai : acces ouvert des le demarrage');
-  ok(T.trialStatus(T0 + H).hours === 9, 'Essai : decompte correct apres 1 h');
-  ok(T.formatRemaining(T.trialStatus(T0 + H)) === '9 h 00', 'Essai : libelle en heures');
-  ok(T.formatRemaining(T.trialStatus(T0 + 9 * H + 30 * 60_000)) === '30 min',
+  ok(T.trialStatus(T0 + H).hours === 1, 'Essai : decompte correct apres 1 h');
+  ok(T.formatRemaining(T.trialStatus(T0 + H)) === '1 h 00', 'Essai : libelle en heures');
+  ok(T.formatRemaining(T.trialStatus(T0 + H + 30 * 60_000)) === '30 min',
      'Essai : libelle en minutes sous 1 h');
 
+  /* Les essais lancés avant cette version sont aussi ramenés à 2 heures. */
+  const activeLocalStorage = (globalThis as any).localStorage;
+  const activeSessionStorage = (globalThis as any).sessionStorage;
+  (globalThis as any).localStorage = mkStore();
+  (globalThis as any).sessionStorage = mkStore();
+  (globalThis as any).localStorage.setItem('msp_trial', JSON.stringify({
+    startedAt: T0, expiresAt: T0 + 6 * H, lastSeenAt: T0 + H, name: 'Ancien essai',
+  }));
+  (globalThis as any).localStorage.setItem('msp_trial_used', '1');
+  const ancien = T.trialStatus(T0 + H);
+  ok(ancien.active && ancien.remainingMs === H, 'Essai : ancien état de 6 h est plafonné à 2 h');
+  ok(T.getTrial()?.expiresAt === T0 + 2 * H, 'Essai : nouvelle échéance sauvegardée');
+  ok(T.trialStatus(T0 + 2 * H).expired, 'Essai : ancien essai se ferme à 2 h');
+  (globalThis as any).localStorage = activeLocalStorage;
+  (globalThis as any).sessionStorage = activeSessionStorage;
+
   /* Coupure a l echeance : c est la demande explicite de l utilisateur. */
-  ok(T.trialStatus(T0 + 10 * H).expired === true, 'Essai : expire a 10 h pile');
-  ok(T.trialGrantsAccess(T0 + 10 * H) === false, 'Essai : acces coupe a l echeance');
+  ok(T.trialStatus(T0 + 2 * H).expired === true, 'Essai : expire a 2 h pile');
+  ok(T.trialGrantsAccess(T0 + 2 * H) === false, 'Essai : acces coupe a l echeance');
   ok(T.trialStatus(T0 + 100 * H).expired === true, 'Essai : reste ferme ensuite');
 
   /*
@@ -5118,47 +5193,55 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   (globalThis as any).localStorage = mkStore();
   (globalThis as any).sessionStorage = mkStore();
   T.startTrial('Triche', T0);
-  T.trialStatus(T0 + 10 * H);
-  ok(T.trialStatus(T0 + 2 * H).expired === true,
+  T.trialStatus(T0 + H);
+  ok(T.trialStatus(T0 + H - 10 * 60_000).expired === true,
      'Essai : reculer l horloge termine l essai');
-  ok(T.trialStatus(T0 + 11 * H).expired === true,
+  ok(T.trialStatus(T0 + H + 1).expired === true,
      'Essai : la fermeture est definitive apres triche');
 
   /* Tolerance : une resynchronisation reseau de quelques minutes est normale. */
   (globalThis as any).localStorage = mkStore();
   (globalThis as any).sessionStorage = mkStore();
   T.startTrial('Tol', T0);
-  T.trialStatus(T0 + 2 * H);
-  ok(T.trialStatus(T0 + 2 * H - 120_000).active === true,
+  T.trialStatus(T0 + H);
+  ok(T.trialStatus(T0 + H - 120_000).active === true,
      'Essai : un ecart de 2 minutes reste tolere');
 
   /* Reinitialisation reservee au Super Administrateur. */
   (globalThis as any).localStorage = mkStore();
   (globalThis as any).sessionStorage = mkStore();
   T.startTrial('Demo', T0);
-  T.trialStatus(T0 + 11 * H);
+  T.trialStatus(T0 + 3 * H);
   T.resetTrial();
-  ok(T.startTrial('Demo2', T0 + 12 * H) !== null,
+  ok(T.startTrial('Demo2', T0 + 4 * H) !== null,
      'Essai : le SA peut reinitialiser pour une demonstration');
 
   /* ---- Integration ---- */
   const app64 = read64('src/App.tsx');
   ok(app64.includes('trialStatus'), 'Essai : le portail lit l etat de l essai');
-  ok(/canOpen = activated \|\| onTrial/.test(app64),
-     'Essai : un essai en cours ouvre l application');
+  ok(app64.includes('const onTrial = trial.active')
+    && /const canOpen = subscriptionActive \|\| onTrial \|\| isPublicRoute/.test(app64),
+     'Essai : un essai actif ouvre l’application, avec les routes publiques gérées séparément');
   ok(app64.includes('TrialBanner'), 'Essai : le bandeau de decompte est monte');
-  ok(/!activated && onTrial[^\n]*isProPath/.test(app64),
-     'Essai : les modules Pro restent fermes pendant l essai');
+  ok(/if \(!subscriptionActive && onTrial && !isPublicRoute && isProPath\(route\)\)/.test(app64),
+     'Essai : les modules Pro restent fermés pendant l’essai, hors routes publiques');
   ok(app64.includes('setInterval'), 'Essai : l etat est reevalue sans rechargement');
 
   const gate64 = read64('src/components/AccessGate.tsx');
   ok(gate64.includes('btn-demarrer-essai'), 'Essai : bouton de demarrage sur l ecran d acces');
   ok(gate64.includes('essai-termine'), 'Essai : message de fin affiche au prospect');
   ok(gate64.includes('TRIAL_HOURS'), 'Essai : la duree affichee vient du module (jamais en dur)');
+  ok(app64.includes('trialMode={!subscriptionActive && onTrial}')
+    && app64.includes('<Route path="/fiches-preparation" element={<PrepFichesScreen trialMode={trialMode} />} />'),
+     'Essai : le mode essai est transmis au bon écran de préparation');
+  const prepFiches64 = read64('src/components/PrepFichesScreen.tsx');
+  ok(prepFiches64.includes('disabled={trialMode}') && prepFiches64.includes('if (trialMode) return;'),
+     'Essai : téléchargement PDF gratuit désactivé et protégé par un garde');
+  ok(prepFiches64.includes('if (trialMode) {') && prepFiches64.includes('Import ZIP réservé aux abonnés'),
+     'Essai : import ZIP gratuit désactivé');
   /*
-   * v56 : la duree est passee de 20 h a 10 h. Ce controle verifie qu'aucun
-   * ecran ne recopie un nombre d'heures en dur — sinon un futur changement
-   * laisserait une mention fausse a l'ecran.
+   * La durée d'essai provient uniquement de TRIAL_HOURS. Ce contrôle vérifie
+   * qu'aucun écran ne recopie un nombre d'heures en dur.
    */
   for (const f of ['src/components/AccessGate.tsx',
                    'src/components/AdminDashboardScreen.tsx',
@@ -5171,7 +5254,7 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
     const src = read64(f)
       .replace(/\/\*[\s\S]*?\*\//g, '')   // commentaires de bloc
       .replace(/^\s*\/\/.*$/gm, '');      // commentaires de ligne
-    ok(!/\b20 (h|heures)\b/.test(src) && !/\b10 (h|heures)\b/.test(src),
+    ok(!/(?<![\w-])20 (h|heures)\b/.test(src) && !/(?<![\w-])10 (h|heures)\b/.test(src),
        `Essai : aucune duree ecrite en dur dans ${f.split('/').pop()}`);
   }
 
@@ -5187,20 +5270,18 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
      'Essai : le SA dispose d une remise a zero pour les demonstrations');
 
   /*
-   * v57 — SEUILS D'ALERTE DU BANDEAU.
-   * Ils sont exprimes en FRACTIONS de la duree totale, et non en heures
-   * fixes : avec un essai de 10 h, les anciens seuils (6 h / 2 h) faisaient
-   * passer le bandeau a l'orange des la mi-parcours. Exprimes en fractions,
-   * ils restent justes quelle que soit la duree retenue.
+   * SEUILS D'ALERTE DU BANDEAU.
+   * Ils sont exprimés en fractions de la durée totale pour rester justes
+   * quelle que soit la durée retenue.
    */
   const banner64 = read64('src/components/TrialBanner.tsx');
   ok(banner64.includes('TRIAL_HOURS * 0.1') && banner64.includes('TRIAL_HOURS * 0.3'),
      'Essai : seuils d alerte proportionnels a la duree (rouge 10 %, orange 30 %)');
   ok(!/hoursLeft < 2\b/.test(banner64) && !/hoursLeft < 6\b/.test(banner64),
      'Essai : plus aucun seuil en heures fixes dans le bandeau');
-  /* Verification chiffree sur la duree courante (10 h → 1 h et 3 h). */
-  ok(T.TRIAL_HOURS * 0.1 === 1 && T.TRIAL_HOURS * 0.3 === 3,
-     `Essai : sur ${T.TRIAL_HOURS} h, alerte rouge a 1 h et orange a 3 h`);
+  /* Vérification chiffrée sur la durée courante (2 h → 12 min et 36 min). */
+  ok(T.TRIAL_HOURS * 0.1 === 0.2 && T.TRIAL_HOURS * 0.3 === 0.6,
+     `Essai : sur ${T.TRIAL_HOURS} h, alerte rouge à 12 min et orange à 36 min`);
 }
 
 // ============================================================
@@ -5338,8 +5419,8 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   }
   ok(app65.includes('to="/guide"'), 'Guide : atteignable depuis l accueil');
   const mods65 = await import('../src/utils/appModules');
-  ok(mods65.totalSubModules() === 50,
-     `Guide : 50 sous-modules (obtenu ${mods65.totalSubModules()})`);
+  ok(mods65.totalSubModules() === 51,
+     `Guide : 51 sous-modules (obtenu ${mods65.totalSubModules()})`);
 
   const tuto65 = read65('src/components/TutorialsScreen.tsx');
   ok(tuto65.includes('isPrincipalAdminSession') && tuto65.includes('function isAdmin'),
@@ -5784,8 +5865,12 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   ok(manual69.searchManual('matricule_NOM_Prenom').length > 0, 'Guide : nom de fichier EducMaster documenté');
   ok(read69('src/components/SectionGuide.tsx').includes('educmaster-photos-v67'),
     'Guide contextuel : écran photo EducMaster couvert');
-  ok(read69('public/sw.js').includes('master-soutien-v72-refonte'),
-    'PWA : cache v70 pour l’OCR local, le transfert oral et l’agent IA');
+  const sw69 = read69('public/sw.js');
+  ok(pwaCacheVersion(sw69) >= 74
+    && ['pdf.worker.min.mjs', 'ocr/worker.min.js', 'ocr/tesseract-core-lstm.wasm.js', 'ocr/fra.traineddata.gz']
+      .every((asset) => sw69.includes(`./${asset}`))
+    && sw69.includes("!name.startsWith('msp-local-llm-cache-')"),
+    'PWA : cache versionné avec OCR local et protection du cache séparé Qwen');
 }
 
 // ============================================================
@@ -5819,21 +5904,31 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   const app70 = read70('src/App.tsx');
   ok(app70.includes('path="/arts-oraux"') && app70.includes('path="/poesies-contes"'),
     'Arts oraux : les deux routes sont déclarées');
-  ok(app70.includes('path="/assistant-ia"') && app70.includes('<AIAssistantChatScreen />')
-    && app70.includes('path="/generateur-fiches-ia"') && app70.includes('<AILessonGeneratorScreen />'),
-    'Agent IA : les deux routes utilisent les vrais écrans, pas l’écran « À venir »');
+  ok(app70.includes('path="/assistant-ia" element={<ComingSoonScreen')
+    && app70.includes('path="/generateur-fiches-ia" element={<ComingSoonScreen')
+    && app70.includes('path="/assistant-ia-en-ligne" element={<AIOnlineChatScreen />'),
+    'IA : génération de fiches suspendue sur ses routes, chat conversationnel réellement accessible');
   const prep70 = modules70.APP_MODULES.find((module: any) => module.path === '/preparation-classe');
-  ok(prep70?.subModules.some((item: any) => item.path === '/assistant-ia' && item.title === 'Agent IA Master Soutien Pédagogique')
-    && !modules70.isComingSoon('/assistant-ia') && !modules70.isComingSoon('/generateur-fiches-ia'),
-    'Agent IA : sous-module prêt et accessible depuis la préparation de classe');
-  const agent70 = read70('src/components/AIAssistantChatScreen.tsx');
-  ok(agent70.includes('generateLessonPlan') && agent70.includes("generate('local')")
-    && agent70.includes("generate('online')") && agent70.includes('hors connexion'),
-    'Agent IA : génération locale par défaut et fournisseur en ligne seulement sur choix explicite');
-  ok(read70('src/components/SectionGuide.tsx').includes('agent-ia-msp-v69'),
-    'Agent IA : guide d’utilisation contextuel ajouté');
-  ok(read70('src/components/SectionGuide.tsx').includes('N’incluez pas de données personnelles d’élèves'),
-    'Agent IA : avertissement de confidentialité pour les fournisseurs externes');
+  const ficheAgent70 = prep70?.subModules.find((item: any) => item.path === '/assistant-ia');
+  const chatAgent70 = prep70?.subModules.find((item: any) => item.path === '/assistant-ia-en-ligne');
+  ok(ficheAgent70?.comingSoon === true
+    && /temporairement indisponible/i.test(ficheAgent70.title)
+    && !!chatAgent70 && !chatAgent70.comingSoon
+    && !modules70.isComingSoon('/assistant-ia-en-ligne'),
+    'IA : sous-module de fiches suspendu, chat conversationnel accessible dans la préparation');
+  const agent70 = read70('src/components/AIOnlineChatScreen.tsx');
+  ok(agent70.includes('isFicheGenerationRequest(content)')
+    && agent70.includes('Votre demande n’a pas été envoyée ni transmise à un fournisseur.')
+    && agent70.includes('generateLocalLLM') && agent70.includes('setShowConsent(true)')
+    && agent70.includes('sendAIRequest(provider, model, pendingMessages, { consent: true })'),
+    'Chat IA : bloque les demandes de fiches et exige un consentement distinct pour tout envoi distant');
+  const guideIA70 = read70('src/components/SectionGuide.tsx');
+  ok(guideIA70.includes('agent-ia-msp-v75')
+    && guideIA70.includes('temporairement indisponible')
+    && guideIA70.includes('ancienne adresse'),
+    'IA : le guide contextuel annonce l’indisponibilité des anciennes routes de génération');
+  ok(read70('src/utils/manualContent.ts').includes('Ne transmettez pas de données personnelles d’élèves à un fournisseur distant.'),
+    'IA : le manuel rappelle de ne pas transmettre les données des élèves aux fournisseurs externes');
   ok(read70('src/components/SectionGuide.tsx').includes('oral-arts-v70'),
     'Arts oraux : aide contextuelle v70 mise à jour pour le transfert manuel');
   const oralScreen70 = read70('src/components/OralArtsScreen.tsx');
@@ -5842,8 +5937,10 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
   ok(read70('src/utils/database.ts').includes('msp_oral_resources_custom_v1'),
     'Arts oraux : textes personnalisés intégrés à la sauvegarde locale');
   const manual70 = await import('../src/utils/manualContent');
-  ok(manual70.searchManual('ressources média seules').length > 0,
-    'Arts oraux : chapitre documenté et indexé dans le manuel');
+  const oralManual70 = manual70.searchManual('Importer et fusionner');
+  ok(oralManual70.some((entry: any) => entry.chapitre.includes('16.')
+    && entry.fiche.etapes.some((step: string) => step.includes('Importer et fusionner'))),
+    'Arts oraux : le transfert manuel est documenté et trouvé par la recherche du manuel');
 
   const previousLocalStorage = (globalThis as any).localStorage;
   const localValues: Record<string, string> = {};
@@ -5894,8 +5991,9 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
     else (globalThis as any).localStorage = previousLocalStorage;
   }
 
-  ok(read70('public/sw.js').includes('master-soutien-v72-refonte'),
-    'PWA : nouveau cache v70 force la mise à jour de l’application');
+  const sw70 = read70('public/sw.js');
+  ok(pwaCacheVersion(sw70) >= 74 && sw70.includes("!name.startsWith('msp-local-llm-cache-')"),
+    'PWA : le cache applicatif versionné est renouvelé sans effacer le modèle local');
 }
 
 // ============================================================
@@ -5981,9 +6079,9 @@ section('41. « Autres évaluations » v32 — à côté des 4 évaluations Educ
     && !read71('src/utils/studentListPdf.ts').includes('cdnjs.cloudflare.com'),
     'PDF → Excel : PDF.js et OCR français embarqués localement, sans CDN');
   const sw70 = read71('public/sw.js');
-  ok(sw70.includes('master-soutien-v72-refonte') && ocrFiles.slice(1).every(file => sw70.includes(`./${file.replace(/^public\//, '')}`))
+  ok(pwaCacheVersion(sw70) >= 74 && ocrFiles.slice(1).every(file => sw70.includes(`./${file.replace(/^public\//, '')}`))
     && sw70.includes('./pdf.worker.min.mjs'),
-    'PWA v71 : moteur PDF/OCR mis en cache pour l’usage hors connexion');
+    'PWA : le cache actuel embarque le moteur PDF/OCR pour l’usage hors connexion');
   try {
     const tesseract = await import('tesseract.js');
     const worker = await tesseract.createWorker('fra', tesseract.OEM.LSTM_ONLY, {
@@ -6077,9 +6175,15 @@ section('72. v71 — IA MSP depuis une fiche de référence');
     'IA MSP : exports PDF A4 et Word conservent les rubriques du modèle');
   ok(savedFiches72.includes('rubriques?:') && savedFiches72.includes('Rubriques conservées du modèle'),
     'IA MSP : rubriques modifiables et conservées dans Mes fiches');
-  ok(read72('public/sw.js').includes('master-soutien-v72-refonte')
-    && read72('src/utils/manualContent.ts').includes('Générer une nouvelle fiche depuis un modèle'),
-    'IA MSP v72 : cache PWA et manuel mis à jour');
+  const sw72 = read72('public/sw.js');
+  const manual72 = await import('../src/utils/manualContent');
+  const ficheGuides72 = manual72.searchManual('Préparation de fiches par IA');
+  ok(pwaCacheVersion(sw72) >= 74
+    && ficheGuides72.some((entry: any) => entry.chapitre.includes('17.')
+      && /préparation de fiches par IA/i.test(entry.fiche.titre)
+      && /temporairement indisponible/i.test(entry.fiche.titre))
+    && manual72.searchManual('Aucun envoi cloud').length > 0,
+    'IA : cache applicatif versionné et manuel aligné sur la suspension de la génération dédiée');
 }
 
 // ============================================================

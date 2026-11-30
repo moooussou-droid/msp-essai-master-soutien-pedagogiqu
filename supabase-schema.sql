@@ -6,7 +6,9 @@
 -- 3. la revocation/reactivation des codes par l'administrateur.
 -- NOTE (6 nov. 2026) : pour synchroniser les fiches pédagogiques officielles,
 -- exécuter séparément supabase/migrations/20261106_prep_fiches_catalog.sql.
--- Cette migration n’ouvre aucune écriture publique; la publication exige l’API Vercel.
+-- NOTE (7 nov. 2026) : pour publier poésies, chants, contes et comptines,
+-- exécuter aussi supabase/migrations/20261107_oral_resources_catalog.sql.
+-- Ces migrations n’ouvrent aucune écriture publique; la publication exige l’API Vercel.
 
 -- Extensions utiles
 create extension if not exists pgcrypto;
@@ -69,10 +71,10 @@ for each row
 execute function public.set_updated_at();
 
 -- =========================================================
--- 2) Licences / codes d'acces payants
+-- 2) Licences / codes d'accès payants
 -- =========================================================
--- Le code est stocke sans tirets (format nettoye), le nom est normalise
--- par l'application avant envoi au serveur.
+-- Le code MSP1 est un jeton Ed25519 signé sur le serveur. Le navigateur ne
+-- reçoit que la clé publique; le registre reste privé (API serveur uniquement).
 -- status = active | revoked
 
 create table if not exists public.licenses (
@@ -94,28 +96,8 @@ alter table public.licenses enable row level security;
 drop policy if exists "licenses_anon_select" on public.licenses;
 drop policy if exists "licenses_anon_insert" on public.licenses;
 drop policy if exists "licenses_anon_update" on public.licenses;
-
--- L'application doit pouvoir verifier un code, donc select est autorise.
-create policy "licenses_anon_select"
-on public.licenses
-for select
-to anon
-using (true);
-
--- L'espace administrateur de l'application enregistre les codes generes.
-create policy "licenses_anon_insert"
-on public.licenses
-for insert
-to anon
-with check (true);
-
--- L'espace administrateur peut revoquer/reactiver un code.
-create policy "licenses_anon_update"
-on public.licenses
-for update
-to anon
-using (true)
-with check (true);
+revoke all privileges on table public.licenses from public, anon, authenticated;
+grant select, insert, update on table public.licenses to service_role;
 
 drop trigger if exists licenses_set_updated_at on public.licenses;
 create trigger licenses_set_updated_at
@@ -123,19 +105,8 @@ before update on public.licenses
 for each row
 execute function public.set_updated_at();
 
--- =========================================================
--- 3) Vue utile pour verifier rapidement dans Supabase
--- =========================================================
-
-create or replace view public.licenses_admin_view as
-select
-  code,
-  name,
-  status,
-  created_at,
-  updated_at
-from public.licenses
-order by created_at desc;
+-- L'ancienne vue publique est retirée : la liste passe par /api/admin/licenses.
+drop view if exists public.licenses_admin_view;
 
 -- =========================================================
 -- 4) Donnees de test facultatives

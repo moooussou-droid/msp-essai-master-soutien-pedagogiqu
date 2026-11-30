@@ -5,7 +5,7 @@ import { hasAdminRole } from '../utils/adminSession';
 import {
   ChevronLeft, ChevronRight, Download, FileText, Sparkles, Lock, CheckCircle2,
   Search, GraduationCap, BookOpen, X, Phone, MessageCircle, Upload, Loader2,
-  Cloud, CloudDownload, RefreshCw,
+  Cloud, CloudDownload, RefreshCw, ExternalLink,
 } from 'lucide-react';
 import {
   PrepFiche, getPublishedPrepFiches, groupByClasse, personalizationPrice,
@@ -26,6 +26,8 @@ import {
 } from '../utils/prepFicheCloudSync';
 import type { CloudFicheDescriptor, CloudManifest } from '../utils/prepFicheCloudSync';
 
+const PUBLIC_PREP_FICHE_DRIVE_URL = 'https://drive.google.com/drive/folders/1--OGrkKp4L91ch52Gn86fwytQJLZyZO1';
+
 interface PrepFicheListItem extends PrepFiche {
   cloudDescriptor?: CloudFicheDescriptor;
   cloudNeedsDownload?: boolean;
@@ -45,6 +47,7 @@ export default function PrepFichesScreen({ trialMode = false }: { trialMode?: bo
   const [unlockTick, setUnlockTick] = useState(0);
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferNotice, setTransferNotice] = useState('');
+  const [driveRequestOpen, setDriveRequestOpen] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [downloadingId, setDownloadingId] = useState('');
   const [cloudNotice, setCloudNotice] = useState(() => {
@@ -250,10 +253,35 @@ export default function PrepFichesScreen({ trialMode = false }: { trialMode?: bo
           </p>
         </div>
 
+        <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 mb-4">
+          <h2 className="font-bold text-violet-950 inline-flex items-center gap-2"><FileText className="w-5 h-5" /> Fiches PDF complètes par classe</h2>
+          <p className="mt-1 text-sm leading-relaxed text-violet-900">
+            Consultez les PDF rangés par classe sur Google Drive. Ils s’ouvrent dans un nouvel onglet et sont accessibles sans connexion Google.
+            Toute personne ayant le lien peut aussi télécharger les fichiers; cet accès public ne passe pas par les contrôles d’essai ni par le filigrane personnalisé de l’application.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a
+              href={PUBLIC_PREP_FICHE_DRIVE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-4 py-3 text-sm font-bold text-white"
+            >
+              <ExternalLink className="w-4 h-4" /> Parcourir les PDF par classe
+            </a>
+            <button
+              type="button"
+              onClick={() => setDriveRequestOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-white"
+            >
+              <Sparkles className="w-4 h-4" /> Demander un filigrane personnalisé
+            </button>
+          </div>
+        </section>
+
         <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 mb-4">
-          <h2 className="font-bold text-emerald-950 inline-flex items-center gap-2"><Cloud className="w-5 h-5" /> Catalogue cloud à la demande</h2>
+          <h2 className="font-bold text-emerald-950 inline-flex items-center gap-2"><Cloud className="w-5 h-5" /> Catalogue Supabase existant (secours)</h2>
           <p className="mt-1 text-sm leading-relaxed text-emerald-900">
-            Le catalogue est chargé uniquement lorsque vous appuyez sur le bouton. Ses fiches restent de simples descriptions :
+            Cette source est conservée comme solution de secours pendant le test Google Drive. Le catalogue est chargé uniquement lorsque vous appuyez sur le bouton. Ses fiches restent de simples descriptions :
             aucune page n’est transférée avant votre choix. Appuyez ensuite sur « Enregistrer sur cet appareil » pour télécharger
             une fiche; elle restera disponible hors connexion. Le retour en ligne et l’ouverture de l’application ne lancent pas de synchronisation automatique.
           </p>
@@ -358,6 +386,8 @@ export default function PrepFichesScreen({ trialMode = false }: { trialMode?: bo
         )}
       </main>
 
+      {driveRequestOpen && <DriveWatermarkRequestModal onClose={() => setDriveRequestOpen(false)} />}
+
       {customizeFor && (
         <CustomizeModal
           fiche={customizeFor}
@@ -367,6 +397,114 @@ export default function PrepFichesScreen({ trialMode = false }: { trialMode?: bo
       )}
 
       {canManage && <Link to="/admin-fiches-preparation" className="fixed bottom-4 right-4 rounded-full border border-amber-300 bg-slate-900 px-3 py-2 text-xs font-bold text-white shadow-lg">Gestion des fiches</Link>}
+    </div>
+  );
+}
+
+function DriveWatermarkRequestModal({ onClose }: { onClose: () => void }) {
+  const [classe, setClasse] = useState('');
+  const [pdfName, setPdfName] = useState('');
+  const [pdfUrl, setPdfUrl] = useState('');
+  const [watermark, setWatermark] = useState('');
+  const [pageCount, setPageCount] = useState('');
+  const [error, setError] = useState('');
+  const contact = getPaymentContact();
+  const contactConfigured = isContactConfigured(contact);
+
+  function sendRequest() {
+    setError('');
+    if (!classe.trim() || !pdfName.trim() || !watermark.trim()) {
+      setError('Indiquez la classe, le titre du PDF et le texte exact du filigrane.');
+      return;
+    }
+    if (classe.trim().length > 80 || pdfName.trim().length > 200 || watermark.trim().length > 120) {
+      setError('Un champ est trop long. Réduisez le texte puis réessayez.');
+      return;
+    }
+
+    let parsedUrl: URL;
+    try { parsedUrl = new URL(pdfUrl.trim()); }
+    catch { setError('Collez le lien du PDF depuis Google Drive.'); return; }
+    const allowedHosts = new Set(['drive.google.com', 'docs.google.com', 'drive.usercontent.google.com']);
+    if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
+      setError('Le lien doit être un lien HTTPS de Google Drive.');
+      return;
+    }
+
+    const rawPageCount = pageCount.trim();
+    const pages = rawPageCount ? Number(rawPageCount) : null;
+    if (rawPageCount && (!Number.isSafeInteger(pages) || (pages as number) < 1 || (pages as number) > 10_000)) {
+      setError('Le nombre de pages doit être un entier entre 1 et 10 000.');
+      return;
+    }
+    if (!contactConfigured) {
+      setError('Le contact WhatsApp du Super Administrateur n’est pas configuré dans l’application.');
+      return;
+    }
+
+    const phone = (contact.whatsapp || contact.phone || '').replace(/\D/g, '');
+    if (phone.length < 8) {
+      setError('Le numéro WhatsApp du Super Administrateur est invalide.');
+      return;
+    }
+    const quotedAmount = pages ? `${(pages as number) * PRICE_PER_PAGE} FCFA (${pages} × ${PRICE_PER_PAGE} F)` : 'à confirmer selon le nombre de pages';
+    const message = [
+      'Bonjour, je souhaite demander un filigrane personnalisé pour un PDF de fiches de préparation.',
+      `Classe : ${classe.trim()}`,
+      `Document : ${pdfName.trim()}`,
+      `Lien Google Drive : ${parsedUrl.toString()}`,
+      `Texte exact du filigrane : ${watermark.trim()}`,
+      `Nombre de pages : ${pages ?? 'à confirmer'}`,
+      `Tarif indicatif : ${quotedAmount}`,
+      `Identifiant de l’application : ${getDeviceId()}`,
+      'Merci de confirmer le montant et le délai avant traitement. Je comprends que le PDF original reste accessible sur Drive.'
+    ].join('\n');
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+    onClose();
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
+      <section role="dialog" aria-modal="true" aria-labelledby="drive-watermark-title" className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white shadow-xl sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="sticky top-0 flex items-center justify-between border-b bg-white p-4">
+          <h2 id="drive-watermark-title" className="flex items-center gap-2 font-bold text-gray-900">
+            <Sparkles className="h-5 w-5 text-amber-500" /> Demande de filigrane personnalisé
+          </h2>
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-gray-500" aria-label="Fermer"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="space-y-3 p-4">
+          <p className="text-sm leading-relaxed text-gray-600">
+            La demande sera envoyée au Super Administrateur par WhatsApp. Il confirmera le tarif puis ajoutera le filigrane à une copie du PDF.
+            Le PDF original reste librement accessible sur Drive.
+          </p>
+          <label className="block text-sm font-medium text-gray-700">
+            Classe
+            <input value={classe} onChange={(event) => setClasse(event.target.value)} maxLength={80} placeholder="Ex. CM1" className="mt-1 w-full rounded-lg border border-gray-300 p-3" />
+          </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Nom du PDF
+            <input value={pdfName} onChange={(event) => setPdfName(event.target.value)} maxLength={200} placeholder="Ex. Français — Unité 1" className="mt-1 w-full rounded-lg border border-gray-300 p-3" />
+          </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Lien du PDF sur Google Drive
+            <input value={pdfUrl} onChange={(event) => setPdfUrl(event.target.value)} type="url" inputMode="url" placeholder="Collez le lien du fichier PDF" className="mt-1 w-full rounded-lg border border-gray-300 p-3" />
+          </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Texte exact à placer en filigrane
+            <input value={watermark} onChange={(event) => setWatermark(event.target.value)} maxLength={120} placeholder="Votre nom ou celui de votre école" className="mt-1 w-full rounded-lg border border-gray-300 p-3" />
+          </label>
+          <label className="block text-sm font-medium text-gray-700">
+            Nombre de pages (facultatif)
+            <input value={pageCount} onChange={(event) => setPageCount(event.target.value)} type="number" min="1" max="10000" step="1" placeholder="Laissez vide si vous ne le connaissez pas" className="mt-1 w-full rounded-lg border border-gray-300 p-3" />
+          </label>
+          <p className="text-xs text-gray-500">Tarif indicatif actuel : {PRICE_PER_PAGE} F par page. Si vous ne connaissez pas le nombre de pages, l’administration confirmera le montant sur WhatsApp.</p>
+          {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+          {!contactConfigured && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Le contact WhatsApp de l’administration n’est pas encore configuré.</p>}
+          <button type="button" onClick={sendRequest} disabled={!contactConfigured} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+            <MessageCircle className="h-5 w-5" /> Envoyer la demande sur WhatsApp
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

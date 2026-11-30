@@ -18,6 +18,7 @@ import { buildSchoolSummary, localDateKey, buildStudentsToSupport } from '../uti
 import { AdminTask, loadTasks, saveTasks, taskProgress, taskProgressByCategory } from '../utils/schoolChecklists';
 import { printSchoolReport } from '../utils/schoolReport';
 import { schoolYearLabel } from '../utils/orientation';
+import { escapeHtmlText, sanitizeHtmlFragment, sanitizePrintDocument } from '../utils/safeHtml';
 
 type AdminTab = 'pilotage' | 'documents' | 'checklists' | 'priorites';
 
@@ -379,7 +380,7 @@ export default function SchoolAdminToolkitScreen() {
       const mammoth = await import('mammoth');
       const buffer = await file.arrayBuffer();
       const res = await mammoth.convertToHtml({ arrayBuffer: buffer });
-      setContent(res.value || '');
+      setContent(sanitizeHtmlFragment(res.value || ''));
       alert('Document Word importé. Vous pouvez le modifier.');
     } catch {
       alert('Ce fichier Word n’a pas pu être lu.');
@@ -389,19 +390,21 @@ export default function SchoolAdminToolkitScreen() {
   function printDocContent(title: string, text: string) {
     const win = window.open('', '_blank');
     if (!win) return;
-    // v49 : le contenu est du HTML mis en forme. On l'imprime tel quel
-    // (gras, titres, tableaux) au lieu de l'echapper ; un contenu ancien
-    // en texte brut reste correctement rendu grace a « pre-wrap ».
+    // Les documents importés/archivés sont du contenu non fiable : ne jamais
+    // les injecter sans filtrage dans cette fenêtre de même origine.
     const isHtml = /<[a-z][\s\S]*>/i.test(text);
-    const body = isHtml ? text : text.replace(/</g, '&lt;');
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>
+    const body = isHtml ? sanitizeHtmlFragment(text) : escapeHtmlText(text);
+    const safeTitle = escapeHtmlText(title);
+    const printable = sanitizePrintDocument(`<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title><style>
       body{font-family:Arial,sans-serif;padding:30px;line-height:1.5;${isHtml ? '' : 'white-space:pre-wrap;'}}
       h1{color:#046a38;font-size:18px}
       table{width:100%;border-collapse:collapse;margin:10px 0}
       td,th{border:1px solid #999;padding:6px;font-size:13px}
       th{background:#eee}
-    </style></head><body><h1>${title}</h1>${body}<script>window.onload=function(){window.print()}<\/script></body></html>`);
+    </style></head><body><h1>${safeTitle}</h1>${body}<script>window.onload=function(){window.print()}<\/script></body></html>`);
+    win.document.write(printable);
     win.document.close();
+    win.onload = () => { win.focus(); win.print(); };
   }
 
   /** Rouvre un document archivé dans l'éditeur pour le modifier. */

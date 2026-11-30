@@ -6,9 +6,10 @@ import {
   ChevronLeft, KeyRound, LogOut, MessageCircle, Plus, ShieldCheck,
   Trash2, Users, Settings, FileText, Activity, Copy, RefreshCw, Wrench, Lock, Wallet, Database, Building2,
 } from 'lucide-react';
-import { ADMIN_PASSWORD } from '../utils/adminConfig';
-import { backupCredentials, deleteCode, isRevoked, purgeTechnical, restoreCode, revokeCode } from '../utils/credentialsVault';
-import { generateSimpleCodes, formatSimpleCode, cleanSimpleCode, isAccessCode, codePrefixOfPlan, type SubscriptionPlan, daysRemaining, formatDateFr, expiresAtFrom } from '../utils/simpleCode';
+import { backupCredentials, isRevoked, purgeTechnical, restoreCode, revokeCode } from '../utils/credentialsVault';
+import { formatSimpleCode, cleanSimpleCode, type SubscriptionPlan, daysRemaining, formatDateFr, expiresAtFrom } from '../utils/simpleCode';
+import { generateLicenses, importLegacyLicenses, listLicenses, setLicenseStatus, type LegacyLicenseImportItem, type LicenseRow } from '../utils/licenseServer';
+import { isSixDigitLegacyLicenseCode, normalizeLegacyLicenseCode } from '../utils/legacyLicense';
 import { PLANS } from '../utils/subscription';
 import { openWhatsApp } from '../utils/contact';
 import { copyText } from '../utils/clipboard';
@@ -66,14 +67,22 @@ interface GeneratedCredential {
   type: 'admin' | 'user';
   value: string;
   createdAt: number;
-  /** Date d'expiration du code : création + 1 an (chrono). */
+  /** Date limite de saisie du code signé (création + 1 an). */
   expiresAt?: number;
-  /** Formule d'abonnement du code client : essentiel (999) ou complet (1500). */
   plan?: SubscriptionPlan;
+  status?: 'active' | 'revoked';
+  /** Ancien code non signé, gardé pour le parcours de transition contrôlé. */
+  legacy?: boolean;
+  /** L'ancien code a été importé au registre privé (empreinte HMAC côté serveur). */
+  legacyRegistered?: boolean;
+  /** Métadonnées d'un code 6 chiffres incomplètes dans la sauvegarde source. */
+  legacyMetadataIncomplete?: boolean;
 }
 
 const TEAM_KEY = 'msp_admin_team';
 const ADMIN_PASSWORDS_KEY = 'msp_generated_admin_passwords';
+// Désactivé par défaut pendant la préparation locale; un build doit l'activer explicitement.
+const LEGACY_IMPORT_ENABLED = import.meta.env.VITE_ENABLE_LEGACY_LICENSE_IMPORT === 'true';
 
 const RESOURCE_CATEGORIES: { key: ResourceCategory; label: string; accent: 'emerald' | 'red' | 'amber' | 'blue' }[] = [
   { key: 'programmes', label: 'Programmes d’études', accent: 'emerald' },
@@ -189,14 +198,25 @@ function loadCredentials(): GeneratedCredential[] {
   try {
     const raw = localStorage.getItem(ADMIN_PASSWORDS_KEY);
     if (raw) {
-      const items = JSON.parse(raw) as GeneratedCredential[];
-      // Reprise : les codes créés avant le chrono / la tarification reçoivent
-      // une expiration (+1 an) et la formule Complet (accès conservé).
-      return items.map((it) => ({
-        ...it,
-        expiresAt: typeof it.expiresAt === 'number' ? it.expiresAt : expiresAtFrom(it.createdAt || Date.now()),
-        plan: it.plan || 'complet',
-      }));
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const items = parsed as GeneratedCredential[];
+      // Reprise : les codes créés avant le chrono / la tarification gardent le
+      // comportement historique, mais une importation 6 chiffres est bloquée
+      // si la sauvegarde ne contenait pas explicitement formule et échéance.
+      return items.map((it) => {
+        const isLegacySixDigit = typeof it?.value === 'string' && isSixDigitLegacyLicenseCode(it.value);
+        const hasExpiry = typeof it?.expiresAt === 'number' && Number.isFinite(it.expiresAt) && it.expiresAt > 0;
+        const hasPlan = typeof it?.plan === 'string' && Object.prototype.hasOwnProperty.call(PLANS, it.plan);
+        const hasOwner = typeof it?.owner === 'string' && it.owner.trim().length >= 2;
+        return {
+          ...it,
+          expiresAt: hasExpiry ? it.expiresAt : expiresAtFrom(it.createdAt || Date.now()),
+          plan: hasPlan ? it.plan : 'complet',
+          legacyRegistered: isLegacySixDigit && it.legacyRegistered === true,
+          legacyMetadataIncomplete: isLegacySixDigit && (!hasExpiry || !hasPlan || !hasOwner),
+        };
+      });
     }
   } catch {
     // ignore invalid data
@@ -236,7 +256,9 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   const goBack = useSmartBack('/');
   const getSessionForMode = () => {
     const raw = getAdminSession();
-    if (loginMode === 'owner') return raw === 'owner' ? 'owner' : '';
+    // Une ancienne marque locale ne vaut pas une session principale sécurisée.
+    // L’accès principal est rétabli uniquement après validation du cookie serveur.
+    if (loginMode === 'owner') return '';
     if (raw?.startsWith('member:') && isTeamAdminSession()) return raw.slice('member:'.length);
     return '';
   };
@@ -244,6 +266,11 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   const [unlocked, setUnlocked] = useState<boolean>(() => getSessionForMode() !== '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [serverLicenses, setServerLicenses] = useState<LicenseRow[]>([]);
+  const [licenseApiError, setLicenseApiError] = useState('');
+  const [generatingLicenses, setGeneratingLicenses] = useState(false);
+  const [importingLegacyLicenses, setImportingLegacyLicenses] = useState(false);
   const [tab, setTab] = useState<AdminTab>('resources');
   const [resourceCategory, setResourceCategory] = useState<ResourceCategory>('programmes');
   const [team, setTeam] = useState<AdminMember[]>([]);
@@ -284,17 +311,79 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
     setCourses(loadCourses());
   }, []);
 
-  function login() {
-    const input = password.trim();
+  async function refreshServerLicenses() {
+    try {
+      const rows = await listLicenses();
+      setServerLicenses(rows);
+      setLicenseApiError('');
+    } catch (error) {
+      setLicenseApiError(error instanceof Error ? error.message : 'Impossible de charger le registre sécurisé.');
+    }
+  }
+
+  useEffect(() => {
+    if (loginMode !== 'owner') return;
+    let live = true;
+    setLoginBusy(true);
+    fetch('/api/admin/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('SESSION_CHECK_FAILED');
+        return response.json();
+      })
+      .then((result: { authenticated?: boolean }) => {
+        if (!live) return;
+        if (result.authenticated === true) {
+          saveAdminSession('owner');
+          setSessionId('owner');
+          setUnlocked(true);
+          setError('');
+          void refreshServerLicenses();
+        } else {
+          clearAdminSession();
+          setSessionId('');
+          setUnlocked(false);
+        }
+      })
+      .catch(() => {
+        if (!live) return;
+        clearAdminSession();
+        setSessionId('');
+        setUnlocked(false);
+        setError('Connexion sécurisée indisponible. Vérifiez votre connexion Internet et la configuration du service, puis réessayez.');
+      })
+      .finally(() => { if (live) setLoginBusy(false); });
+    return () => { live = false; };
+  }, [loginMode]);
+
+  async function login() {
+    const input = password;
     if (loginMode === 'owner') {
-      if (input === ADMIN_PASSWORD) {
-        setSessionId('owner');
+      setLoginBusy(true);
+      setError('');
+      try {
+        const response = await fetch('/api/admin/session', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ password: input }),
+        });
+        let result: { authenticated?: boolean; message?: string } = {};
+        try { result = await response.json(); } catch { /* réponse invalide */ }
+        if (!response.ok || result.authenticated !== true) {
+          setError(result.message || 'Mot de passe incorrect ou service sécurisé indisponible.');
+          return;
+        }
         saveAdminSession('owner');
+        setSessionId('owner');
         setUnlocked(true);
-        setError('');
+        setPassword('');
         setTab('resources');
-      } else {
-        setError('Mot de passe principal incorrect.');
+        setError('');
+        void refreshServerLicenses();
+      } catch {
+        setError('Impossible de joindre le service sécurisé. Vérifiez votre connexion et réessayez.');
+      } finally {
+        setLoginBusy(false);
       }
       return;
     }
@@ -359,7 +448,7 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   }, [teamLoaded, unlocked, allowedTabs, tab]);
 
   useEffect(() => {
-    if (!teamLoaded) return;
+    if (!teamLoaded || loginMode === 'owner') return;
     const nextSession = getSessionForMode();
     setSessionId(nextSession);
     setUnlocked(nextSession !== '');
@@ -426,6 +515,7 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
     const used = new Set([
       ...team.map((member) => cleanSimpleCode(member.accessCode || '')),
       ...credentials.map((credential) => cleanSimpleCode(credential.value)),
+      ...serverLicenses.map((credential) => cleanSimpleCode(credential.code)),
     ]);
     let code = '';
     for (let attempt = 0; attempt < 500; attempt++) {
@@ -436,7 +526,7 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
         bytes[0] = Math.floor(Math.random() * 0xffffffff);
       }
       const candidate = String(100000 + (bytes[0] % 900000));
-      if (!used.has(candidate) && !isAccessCode(candidate)) {
+      if (!used.has(candidate)) {
         code = candidate;
         break;
       }
@@ -463,6 +553,14 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   }
 
   function logout() {
+    if (loginMode === 'owner') {
+      void fetch('/api/admin/session', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      }).catch(() => { /* la session locale est tout de même fermée */ });
+      setServerLicenses([]);
+    }
     clearAdminSession();
     setUnlocked(false);
     setPassword('');
@@ -547,70 +645,145 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
     backupCredentials(); // v36 : les codes survivent aux mises à jour
   }
 
-  /**
-   * v36 — RETRAIT d'un code par le Super Administrateur.
-   * Le code cesse d'être utilisable, mais reste listé (il peut être réactivé).
-   */
-  function toggleRevokeCredential(item: GeneratedCredential) {
+  async function toggleRevokeCredential(item: GeneratedCredential) {
     if (!requireSuperAdmin('retirer ou réactiver un code d’accès')) return;
-    if (isRevoked(item.value)) {
-      restoreCode(item.value);
-    } else {
-      if (!confirm(`Retirer le code de ${item.owner} ?\n\nIl ne pourra plus être utilisé tant qu'il n'est pas réactivé.`)) return;
-      revokeCode(item.value, currentAdmin?.name || 'Super Administrateur');
-    }
-    setRevokedTick((n) => n + 1);
-  }
-
-  /** v36 — SUPPRESSION définitive d'un code par le Super Administrateur. */
-  function removeCredential(item: GeneratedCredential) {
-    if (!requireSuperAdmin('supprimer un code d’accès')) return;
-    if (!confirm(`Supprimer définitivement le code de ${item.owner} ?\n\nCette action est irréversible : le code ne sera plus jamais accepté.`)) return;
-    deleteCode(item.value, currentAdmin?.name || 'Super Administrateur');
-    persistCredentials(credentials.filter((c) => c.id !== item.id));
-    setRevokedTick((n) => n + 1);
-  }
-
-  function generateCredential() {
-    if (!requireSuperAdmin('générer des codes d’accès clients')) return;
-    if (!credentialOwner.trim()) {
-      alert("Indiquez le nom complet du client (il le saisira à l'écran d'accès).");
+    const legacy = item.legacy === true || !item.value.startsWith('MSP1.');
+    const currentlyRevoked = item.status === 'revoked' || isRevoked(item.value);
+    if (legacy && !item.legacyRegistered) {
+      alert('Cet ancien code doit d’abord être enregistré dans le registre sécurisé.');
       return;
     }
-    // 5 codes SIMPLES à 6 chiffres pour la formule choisie (999 à 10000 FCFA/an selon la formule).
-    // Le 1er chiffre porte la formule : « 9 » = Essentiel, « 1 » = Complet.
-    const codes = generateSimpleCodes(5, codePlan);
-    const owner = credentialOwner.trim();
-    const now = Date.now();
-    const items: GeneratedCredential[] = codes.map((c) => ({
-      id: `cred-${now}-${c}`,
-      owner,
-      type: 'user' as const,
-      value: c,
-      createdAt: now,
-      expiresAt: expiresAtFrom(now),
-      plan: codePlan,
+    const next = currentlyRevoked ? 'active' : 'revoked';
+    const action = next === 'revoked' ? 'révoquer' : 'réactiver';
+    const effect = legacy
+      ? 'Les nouvelles validations en ligne seront bloquées ou rétablies. Un appareil déjà activé hors ligne garde son accès jusqu’à son échéance locale.'
+      : 'La révocation serveur est appliquée lorsque l’appareil peut joindre le service; hors ligne, une licence signée reste vérifiable.';
+    if (!confirm(`Voulez-vous ${action} le code de ${item.owner} ?\n\n${effect}`)) return;
+    try {
+      const codeToUpdate = isSixDigitLegacyLicenseCode(item.value)
+        ? normalizeLegacyLicenseCode(item.value)
+        : item.value;
+      await setLicenseStatus(codeToUpdate, next);
+      if (next === 'revoked') revokeCode(codeToUpdate, currentAdmin?.name || 'Super Administrateur');
+      else restoreCode(codeToUpdate);
+      setRevokedTick((n) => n + 1);
+      await refreshServerLicenses();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Impossible de modifier le statut du code.');
+    }
+  }
+
+  async function generateCredential() {
+    if (!requireSuperAdmin('générer des codes d’accès clients')) return;
+    if (!credentialOwner.trim()) {
+      alert('Indiquez le nom complet du client qui sera associé au code.');
+      return;
+    }
+    setGeneratingLicenses(true);
+    setLicenseApiError('');
+    try {
+      const rows = await generateLicenses(credentialOwner.trim(), codePlan, 5);
+      const items: GeneratedCredential[] = rows.map((row, index) => ({
+        id: `license-${row.code || Date.now() + index}`,
+        owner: row.name,
+        type: 'user',
+        value: row.code,
+        createdAt: row.created_at ? Date.parse(row.created_at) : Date.now(),
+        expiresAt: row.expires_at ? Date.parse(row.expires_at) : undefined,
+        plan: row.plan || codePlan,
+        status: row.status,
+        legacy: row.legacy === true,
+      }));
+      persistCredentials([...items, ...credentials]);
+      setServerLicenses((current) => [...items.map((item) => ({
+        code: item.value,
+        name: item.owner,
+        status: item.status || 'active',
+        created_at: new Date(item.createdAt).toISOString(),
+        plan: item.plan,
+        expires_at: item.expiresAt ? new Date(item.expiresAt).toISOString() : null,
+        legacy: false,
+      })), ...current.filter((row) => !items.some((item) => item.value === row.code))]);
+    } catch (error) {
+      setLicenseApiError(error instanceof Error ? error.message : 'La génération sécurisée a échoué. Vérifiez la connexion et réessayez.');
+    } finally {
+      setGeneratingLicenses(false);
+    }
+  }
+
+  function localLegacyUserCredentials(): GeneratedCredential[] {
+    return credentials.filter((item) => item.type === 'user'
+      && isSixDigitLegacyLicenseCode(item.value));
+  }
+
+  async function importLocalLegacyCodes() {
+    if (!requireSuperAdmin('importer les anciens codes clients')) return;
+    if (!LEGACY_IMPORT_ENABLED) {
+      alert('L’import distant est désactivé dans cette préparation locale.');
+      return;
+    }
+
+    const legacyItems = localLegacyUserCredentials();
+    const pending = legacyItems.filter((item) => !item.legacyRegistered);
+    if (pending.length === 0) {
+      alert('Aucun ancien code client en attente sur cet appareil.');
+      return;
+    }
+    const incomplete = pending.filter((item) => item.legacyMetadataIncomplete
+      || !item.owner?.trim()
+      || !item.plan
+      || !Number.isFinite(item.expiresAt));
+    if (incomplete.length > 0) {
+      alert(`${incomplete.length} code(s) n’ont pas de bénéficiaire, formule ou échéance explicite dans la sauvegarde. Aucun code n’a été transmis.`);
+      return;
+    }
+    if (!confirm(`Transmettre ${pending.length} ancien(s) code(s) au registre sécurisé ?\n\nLe serveur vérifiera le bénéficiaire, la formule et l’échéance. Les codes bruts seront transformés en empreintes HMAC et ne seront pas conservés en base. Cette opération nécessite Internet.`)) return;
+
+    const payload: LegacyLicenseImportItem[] = pending.map((item) => ({
+      code: normalizeLegacyLicenseCode(item.value),
+      name: item.owner.trim(),
+      plan: item.plan as SubscriptionPlan,
+      expiresAt: item.expiresAt as number,
+      status: item.status === 'revoked' ? 'revoked' : 'active',
     }));
-    persistCredentials([...items, ...credentials]);
+    setImportingLegacyLicenses(true);
+    setLicenseApiError('');
+    try {
+      const accepted = await importLegacyLicenses(payload);
+      const importedCodes = new Set(payload.map((item) => item.code));
+      persistCredentials(credentials.map((item) =>
+        item.type === 'user' && importedCodes.has(normalizeLegacyLicenseCode(item.value))
+          ? { ...item, legacyRegistered: true }
+          : item,
+      ));
+      alert(`${accepted} ancien(s) code(s) transmis. Les codes et leurs métadonnées restent aussi sauvegardés sur cet appareil.`);
+    } catch (error) {
+      setLicenseApiError(error instanceof Error ? error.message : 'L’import des anciens codes a échoué. Aucun code local n’a été supprimé.');
+    } finally {
+      setImportingLegacyLicenses(false);
+    }
   }
 
-  /** Prolonge la validité d'un code de 1 an (chrono). */
-  function extendCredential(id: string) {
-    persistCredentials(credentials.map((c) =>
-      c.id === id
-        ? { ...c, expiresAt: expiresAtFrom(Math.max(Date.now(), c.expiresAt ?? Date.now())) }
-        : c
-    ));
-  }
-
-  /** Envoie un code client par WhatsApp, avec sa formule et son expiration. */
+  /** Envoie un code client après enregistrement au registre privé. */
   function sendCodeByWhatsApp(item: GeneratedCredential) {
-    const expiry = item.expiresAt ? formatDateFr(item.expiresAt) : '1 an';
-    // v64 : Libellé lu dans le catalogue unique (les formules École
-    // 6000/10000 F y ont leur description complète).
+    const isSixDigit = isSixDigitLegacyLicenseCode(item.value);
+    if (isSixDigit && !item.legacyRegistered) {
+      alert('Enregistrez d’abord cet ancien code dans le registre sécurisé.');
+      return;
+    }
+    if (!isSixDigit && (item.legacy || !item.value.startsWith('MSP1.'))) {
+      alert('Cet ancien code ne peut pas être envoyé avec le nouveau parcours.');
+      return;
+    }
+    const expiry = item.expiresAt ? formatDateFr(item.expiresAt) : '—';
+    if (isSixDigit) {
+      const message = `Bonjour ${item.owner},\nVoici votre code d'accès à six chiffres pour Master Soutien Pédagogique :\n\n${normalizeLegacyLicenseCode(item.value)}\n\nSaisissez ce code et le nom du bénéficiaire exactement comme transmis. Une connexion Internet est nécessaire pour la première validation; l’accès fonctionne ensuite hors ligne jusqu’au ${expiry}.\n\n📋 Formule : ${item.plan ? PLANS[item.plan].label : PLANS.complet.label}`;
+      openWhatsApp(message);
+      return;
+    }
     const info = item.plan ? PLANS[item.plan] : PLANS.complet;
     const planLabel = `${info.label} — ${info.includes.join(' · ')}`;
-    const msg = `Bonjour ${item.owner},\nVoici votre code d'accès Master Soutien Pédagogique :\n\n${formatSimpleCode(item.value)}\n\nTapez ces 6 chiffres à l'écran d'accès de l'application avec votre nom complet (obligatoire). Code valable sur tous les appareils.\n\n📋 Formule : ${planLabel}\n\n⏳ Validité : 1 an — expire le ${expiry}. À l'échéance, contactez un administrateur pour le renouveler.`;
+    const msg = `Bonjour ${item.owner},\nVoici votre code signé d'accès à Master Soutien Pédagogique.\n\n${item.value}\n\nCopiez-collez le code complet dans l’application, avec ce nom : ${item.owner}. La vérification fonctionne hors connexion.\n\n📋 Formule : ${planLabel}\n\n⏳ Code à utiliser avant le ${expiry}. Après activation, votre abonnement dure un an sur cet appareil.`;
     openWhatsApp(msg);
   }
 
@@ -687,10 +860,10 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
             />
           </div>
           {!ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Chaque code est individuel et n’ouvre que les fonctions de votre rôle. Si votre code a expiré, contactez le principal.</p>}
-          {ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">L’administration principale est séparée de l’accès équipe. Cette vérification est locale à l’appareil.</p>}
+          {ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Connexion vérifiée par le serveur; Internet est requis pour l’administration et l’émission des codes. Les codes déjà émis restent activables hors connexion.</p>}
           {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>}
-          <button onClick={login} disabled={!ownerMode && !teamLoaded} className="w-full rounded-xl bg-emerald-800 py-3 font-bold text-white disabled:opacity-50">
-            {ownerMode ? 'Ouvrir l’administration principale' : 'Ouvrir mon espace équipe'}
+          <button onClick={login} disabled={loginBusy || (!ownerMode && !teamLoaded)} className="w-full rounded-xl bg-emerald-800 py-3 font-bold text-white disabled:opacity-50">
+            {loginBusy ? 'Vérification sécurisée…' : ownerMode ? 'Ouvrir l’administration principale' : 'Ouvrir mon espace équipe'}
           </button>
           <button
             type="button"
@@ -713,6 +886,34 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   const activeMembers = team.filter(m => m.active).length;
   const selectedCategory = visibleResourceCategories.find((category) => category.key === resourceCategory)
     || visibleResourceCategories[0] || RESOURCE_CATEGORIES[0];
+  const displayedUserCredentialsByCode = new Map<string, GeneratedCredential>();
+  for (const row of serverLicenses) {
+    displayedUserCredentialsByCode.set(row.code, {
+      id: `license-${row.code}`,
+      owner: row.name,
+      type: 'user',
+      value: row.code,
+      createdAt: row.created_at ? Date.parse(row.created_at) : Date.now(),
+      expiresAt: row.expires_at ? Date.parse(row.expires_at) : undefined,
+      plan: row.plan || undefined,
+      status: row.status,
+      legacy: row.legacy === true || !row.plan,
+    });
+  }
+  for (const item of credentials.filter((credential) => credential.type === 'user')) {
+    if (!displayedUserCredentialsByCode.has(item.value)) {
+      displayedUserCredentialsByCode.set(item.value, {
+        ...item,
+        legacy: item.legacy ?? !item.value.startsWith('MSP1.'),
+      });
+    }
+  }
+  const displayedUserCredentials = [...displayedUserCredentialsByCode.values()]
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const localLegacyCredentials = localLegacyUserCredentials();
+  const pendingLegacyImportCount = localLegacyCredentials.filter((item) => !item.legacyRegistered).length;
+  const incompleteLegacyMetadataCount = localLegacyCredentials.filter((item) => !item.legacyRegistered
+    && (item.legacyMetadataIncomplete || !item.owner?.trim() || !item.plan || !Number.isFinite(item.expiresAt))).length;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -900,25 +1101,45 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
         {tab === 'access' && canAccess('access') && (
           <section className="space-y-4">
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
-              ✅ <strong>Les codes restent valables après chaque mise à jour de l'application.</strong> Ils ne
-              cessent d'être acceptés que dans trois cas : leur <strong>expiration</strong>, leur <strong>retrait</strong>
-              (cadenas) ou leur <strong>suppression</strong> par le Super Administrateur.
+              ✅ <strong>Nouveaux codes MSP1 :</strong> générés et signés côté serveur, vérifiables hors connexion et associés au nom et à la formule. Après activation, l’abonnement local conserve le fonctionnement existant.
               <br /><br />
-              🔑 <strong>Code général de l'application : inchangé.</strong> L'administrateur principal entre avec le
-              code général (mot de passe administrateur). Chaque autre administrateur possède son <strong>code
-              personnel à 6 chiffres</strong> (onglet <strong>Équipe</strong>) : il accède à ses fonctions
-              d'administrateur sans le code général.
+              🔄 <strong>Codes historiques à six chiffres :</strong> après inscription sécurisée au registre, le bénéficiaire et la formule sont vérifiés en ligne une seule fois; l’autorisation et l’échéance sont ensuite conservées sur son appareil pour l’accès hors ligne. Les anciennes activations et toutes les données utilisateur restent intactes.
+              <br /><br />
+              🔑 La connexion principale est vérifiée par le serveur. Les codes personnels de l’équipe (onglet <strong>Équipe</strong>) restent distincts et conservent leurs rôles locaux.
             </div>
 
+            {localLegacyCredentials.length > 0 && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-4">
+                <h3 className="font-bold text-sky-950">Anciens codes clients sauvegardés sur cet appareil ({localLegacyCredentials.length})</h3>
+                <p className="mt-1 text-xs leading-relaxed text-sky-900">
+                  L’import transmet uniquement les codes clients à six chiffres, leur bénéficiaire, leur formule et leur échéance. Le serveur conserve une empreinte HMAC, pas le code brut. Les codes locaux ne sont jamais supprimés.
+                </p>
+                {incompleteLegacyMetadataCount > 0 && (
+                  <p className="mt-2 text-xs font-semibold text-amber-800" role="status">
+                    {incompleteLegacyMetadataCount} entrée(s) nécessitent une vérification de formule ou d’échéance; elles ne seront pas importées.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void importLocalLegacyCodes()}
+                  disabled={!LEGACY_IMPORT_ENABLED || importingLegacyLicenses || pendingLegacyImportCount === 0 || incompleteLegacyMetadataCount > 0}
+                  className="mt-3 w-full rounded-xl bg-sky-800 px-4 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  data-testid="btn-import-legacy-licenses"
+                >
+                  {!LEGACY_IMPORT_ENABLED
+                    ? 'Import distant désactivé — préparation locale uniquement'
+                    : importingLegacyLicenses
+                      ? 'Enregistrement sécurisé…'
+                      : `Préparer l’inscription de ${pendingLegacyImportCount} code(s)`}
+                </button>
+                {!LEGACY_IMPORT_ENABLED && <p className="mt-2 text-[11px] text-sky-800">Aucun code n’est transmis dans cette version. L’import ne sera activé qu’après validation et autorisation explicite.</p>}
+              </div>
+            )}
+
             <div className="bg-white rounded-2xl shadow p-4">
-              <h2 className="font-bold text-gray-900 text-lg mb-1">Codes d'accès clients — 6 chiffres, tarification (999 à 10000 FCFA par an)</h2>
+              <h2 className="font-bold text-gray-900 text-lg mb-1">Codes d’accès clients signés — formules de 999 à 10000 FCFA/an</h2>
               <p className="text-gray-500 text-sm mb-4">
-                Un code à 6 chiffres, validé hors-ligne ; l'utilisateur le tape à l'écran d'accès
-                <strong> avec son nom complet</strong>, et entre immédiatement, sans serveur ni connexion.
-                Le <strong>premier chiffre du code porte la formule</strong> : « 9… » = Essentiel (999 FCFA/an),
-                « 1… » = Complet (1500 FCFA/an), « 2… » = Pro (2500 FCFA/an),
-                « 6… » = École Maternelle→CM2 (6000 FCFA/an), « 7… » = École Maternelle→Terminale (10000 FCFA/an).
-                Valable <strong>1 an</strong> (chrono affiché sur chaque code).
+                Choisissez la formule et le nom complet; le serveur génère des codes cryptographiquement signés et les inscrit au registre privé. L’utilisateur colle le code complet à l’écran d’accès. Sa signature et son forfait se vérifient hors connexion; l’administration doit être en ligne pour émettre ou révoquer des codes.
               </p>
               {/* Choix de la formule */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
@@ -933,14 +1154,15 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
                       {codePlan === pid && <span className="bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold">SÉLECTIONNÉ</span>}
                     </div>
                     <p className="text-xs text-gray-500 mt-1">{PLANS[pid].includes.slice(0, 2).join(' • ')}</p>
-                    <p className="text-[11px] text-emerald-700 font-bold mt-1">Code commençant par « {codePrefixOfPlan(pid)} »</p>
+                    <p className="text-[11px] text-emerald-700 font-bold mt-1">Code MSP1 signé — vérifiable hors connexion</p>
                   </button>
                 ))}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
                 <Input label="Nom complet du client *" value={credentialOwner} onChange={setCredentialOwner} placeholder="Ex : KOFFI Jean" />
-                <button onClick={generateCredential} className="bg-emerald-600 text-white py-3 rounded-xl font-semibold inline-flex items-center justify-center gap-2">
-                  <RefreshCw className="w-5 h-5" /> Générer 5 codes (formule {PLANS[codePlan].price} FCFA/an)
+                <button onClick={generateCredential} disabled={!credentialOwner.trim() || generatingLicenses} className="bg-emerald-600 text-white py-3 rounded-xl font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50">
+                  <RefreshCw className={`w-5 h-5 ${generatingLicenses ? 'animate-spin' : ''}`} />
+                  {generatingLicenses ? 'Signature et enregistrement…' : `Générer 5 codes signés (${PLANS[codePlan].price} FCFA/an)`}
                 </button>
               </div>
 
@@ -969,50 +1191,67 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
             </div>
 
             <div className="space-y-2">
-              {credentials.filter((c) => c.type === 'user').length === 0 ? (
-                <div className="bg-white rounded-xl border border-dashed border-gray-300 p-6 text-center text-gray-500 text-sm">Aucun code client généré pour l'instant.</div>
-              ) : credentials.filter((c) => c.type === 'user').map((item) => {
-                const left = item.expiresAt ? daysRemaining(item.expiresAt) : 365;
-                const expired = left < 0;
-                const revoked = revokedTick >= 0 && isRevoked(item.value);
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-white p-3 shadow-sm">
+                <h3 className="text-sm font-bold text-gray-800">Registre privé des codes ({displayedUserCredentials.length})</h3>
+                <button onClick={() => void refreshServerLicenses()} className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-700">
+                  <RefreshCw className="h-4 w-4" /> Actualiser
+                </button>
+              </div>
+              {licenseApiError && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{licenseApiError}</p>}
+              {displayedUserCredentials.length === 0 ? (
+                <div className="bg-white rounded-xl border border-dashed border-gray-300 p-6 text-center text-gray-500 text-sm">Aucun code enregistré. La génération nécessite la connexion au serveur sécurisé.</div>
+              ) : displayedUserCredentials.map((item) => {
+                const shortCode = isSixDigitLegacyLicenseCode(item.value);
+                const legacy = item.legacy === true || !item.value.startsWith('MSP1.');
+                const left = item.expiresAt ? daysRemaining(item.expiresAt) : 0;
+                const expired = !!item.expiresAt && Date.now() >= item.expiresAt;
+                const revoked = item.status === 'revoked' || (revokedTick >= 0 && isRevoked(item.value));
                 return (
                   <div key={item.id} className="bg-white rounded-xl shadow p-4">
                     <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="font-bold text-gray-900">{item.owner}</p>
-                        <p className="font-mono text-xl text-emerald-700 font-extrabold tracking-[0.25em] mt-1">{formatSimpleCode(item.value)}</p>
-                        <span className={`inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full font-black ${item.plan === 'essentiel' ? 'bg-amber-100 text-amber-800' : item.plan === 'pro' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'}`}>
-                          {(item.plan ? PLANS[item.plan].label : PLANS.complet.label).toUpperCase()}
-                        </span>
-                        <p className={`text-xs mt-1 font-semibold ${expired ? 'text-rose-600' : 'text-indigo-600'}`}>
-                          ⏳ Validité 1 an — expire le {item.expiresAt ? formatDateFr(item.expiresAt) : '—'}{' '}
-                          {expired
-                            ? '• expiré'
-                            : `• ${left} jour${left > 1 ? 's' : ''} restant${left > 1 ? 's' : ''}`}
+                        <p className={`mt-1 break-all font-mono text-xs select-all ${legacy ? 'text-slate-500' : 'text-emerald-800'}`}>
+                          {shortCode ? formatSimpleCode(item.value) : item.value}
+                        </p>
+                        {legacy ? (
+                          <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-black ${item.legacyRegistered ? 'bg-sky-100 text-sky-800' : 'bg-rose-100 text-rose-800'}`}>
+                            {shortCode && item.legacyRegistered ? '6 CHIFFRES — VÉRIFICATION EN LIGNE' : 'ANCIEN FORMAT — IMPORT REQUIS'}
+                          </span>
+                        ) : (
+                          <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-black ${item.plan === 'essentiel' ? 'bg-amber-100 text-amber-800' : item.plan === 'pro' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                            {(item.plan ? PLANS[item.plan].label : PLANS.complet.label).toUpperCase()}
+                          </span>
+                        )}
+                        <p className={`mt-1 text-xs font-semibold ${expired ? 'text-rose-600' : 'text-indigo-600'}`}>
+                          {legacy
+                            ? shortCode && item.legacyRegistered
+                              ? `Validation en ligne au premier accès • échéance ${item.expiresAt ? formatDateFr(item.expiresAt) : '—'}${expired ? ' • expiré' : ''}`
+                              : shortCode
+                                ? `Inscription requise • échéance ${item.expiresAt ? formatDateFr(item.expiresAt) : '—'}${expired ? ' • expiré' : ''}`
+                                : 'Ancien format non pris en charge.'
+                            : `À utiliser avant le ${item.expiresAt ? formatDateFr(item.expiresAt) : '—'}${expired ? ' • expiré' : ` • ${Math.max(0, left)} jour(s) restant(s)`}`}
                         </p>
                       </div>
                       <div className="flex gap-1">
-                        <button onClick={() => copyCredential(item.value)} className="p-2 bg-blue-50 text-blue-700 rounded-lg" title="Copier"><Copy className="w-5 h-5" /></button>
-                        <button onClick={() => sendCodeByWhatsApp(item)} className="p-2 bg-green-50 text-green-700 rounded-lg" title="Envoyer par WhatsApp"><MessageCircle className="w-5 h-5" /></button>
-                        <button onClick={() => toggleRevokeCredential(item)} className={`p-2 rounded-lg ${revoked ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`} title={revoked ? 'Réactiver ce code' : 'Retirer ce code'}>
-                          <Lock className="w-5 h-5" />
+                        <button onClick={() => copyCredential(shortCode ? normalizeLegacyLicenseCode(item.value) : item.value)} disabled={legacy && !item.legacyRegistered} className="rounded-lg bg-blue-50 p-2 text-blue-700 disabled:opacity-40" title={legacy && !item.legacyRegistered ? 'Ancien code à inscrire' : shortCode ? 'Copier le code à six chiffres' : 'Copier le code signé'}><Copy className="h-5 w-5" /></button>
+                        <button onClick={() => sendCodeByWhatsApp(item)} disabled={legacy && !item.legacyRegistered} className="rounded-lg bg-green-50 p-2 text-green-700 disabled:opacity-40" title={legacy && !item.legacyRegistered ? 'Ancien code à inscrire' : 'Envoyer par WhatsApp'}><MessageCircle className="h-5 w-5" /></button>
+                        <button onClick={() => void toggleRevokeCredential(item)} disabled={legacy && !item.legacyRegistered} className={`rounded-lg p-2 disabled:opacity-40 ${revoked ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`} title={legacy && !item.legacyRegistered ? 'Inscription requise avant révocation' : revoked ? 'Réactiver ce code' : 'Révoquer ce code'}>
+                          <Lock className="h-5 w-5" />
                         </button>
-                        <button onClick={() => removeCredential(item)} className="p-2 bg-red-50 text-red-600 rounded-lg" title="Supprimer définitivement"><Trash2 className="w-5 h-5" /></button>
                       </div>
                     </div>
                     {revoked && (
                       <p className="mt-2 rounded-lg bg-amber-100 px-3 py-2 text-[11px] font-bold text-amber-800">
-                        🔒 Code RETIRÉ par le Super Administrateur : il n'est plus accepté. Cliquez sur le cadenas pour le réactiver.
+                        🔒 Code révoqué dans le registre. Les nouveaux accès sont bloqués; une activation déjà enregistrée hors ligne reste valable jusqu’à son échéance locale.
                       </p>
                     )}
-                    <div className="mt-2">
-                      <button onClick={() => extendCredential(item.id)} className="text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 rounded-lg px-3 py-1.5">
-                        ⏳ Prolonger d'1 an
-                      </button>
-                    </div>
                   </div>
                 );
               })}
+              <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+                Pour renouveler un code signé, générez-en un nouveau : la signature ne peut pas être prolongée ou modifiée. Après activation, l’accès local reste valable un an.
+              </p>
             </div>
           </section>
         )}

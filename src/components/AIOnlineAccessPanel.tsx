@@ -9,7 +9,6 @@ import {
   openAIGatewaySession,
   type AIGatewaySession,
   type AIProviderAvailability,
-  type OnlineAIProvider,
 } from '../utils/aiGateway';
 import {
   getLocalLLMStatus,
@@ -26,7 +25,6 @@ const LABELS: Record<string, string> = {
   local_llm: 'LLM local sur l’appareil (Qwen3 0.6B)',
   openai: 'OpenAI / ChatGPT',
   anthropic: 'Anthropic / Claude',
-  mistral: 'Mistral AI',
   perplexity: 'Perplexity',
   gemini: 'Google Gemini',
   deepseek: 'DeepSeek',
@@ -39,11 +37,9 @@ interface Props {
   onProvidersChange?: (providers: AIProviderAvailability[]) => void;
   onSessionChange?: (session: AIGatewaySession | null) => void;
   title?: string;
-  /** Cache certains fournisseurs dans les écrans de génération spécialisés, sans les retirer du chat général. */
-  excludedProviders?: readonly OnlineAIProvider[];
 }
 
-export default function AIOnlineAccessPanel({ settings, onSettingsChange, onProvidersChange, onSessionChange, title = 'Moteur IA — local ou en ligne', excludedProviders = [] }: Props) {
+export default function AIOnlineAccessPanel({ settings, onSettingsChange, onProvidersChange, onSessionChange, title = 'Moteur IA — local ou en ligne' }: Props) {
   const [providers, setProviders] = useState<AIProviderAvailability[]>([]);
   const [localStatus, setLocalStatus] = useState<LocalLLMStatus>(getLocalLLMStatus());
   const [localError, setLocalError] = useState('');
@@ -53,7 +49,7 @@ export default function AIOnlineAccessPanel({ settings, onSettingsChange, onProv
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const visibleProviders = providers.filter(provider => !excludedProviders.includes(provider.id));
+  const visibleProviders = providers;
 
   async function refresh() {
     setServerState('checking');
@@ -61,7 +57,7 @@ export default function AIOnlineAccessPanel({ settings, onSettingsChange, onProv
     try {
       const available = await loadAIProviderAvailability();
       setProviders(available);
-      onProvidersChange?.(available.filter(provider => !excludedProviders.includes(provider.id)));
+      onProvidersChange?.(available);
       setServerState('ready');
       try {
         const active = await getAIGatewaySession();
@@ -147,13 +143,12 @@ export default function AIOnlineAccessPanel({ settings, onSettingsChange, onProv
         {visibleProviders.length > 0 ? visibleProviders.map((provider) => (
           <option key={provider.id} value={provider.id}>{provider.label}{provider.configured ? '' : ' — non configuré'}</option>
         )) : <>
-          {!excludedProviders.includes('openai') && <option value="openai">{LABELS.openai}</option>}
-          {!excludedProviders.includes('anthropic') && <option value="anthropic">{LABELS.anthropic}</option>}
-          {!excludedProviders.includes('mistral') && <option value="mistral">{LABELS.mistral}</option>}
-          {!excludedProviders.includes('perplexity') && <option value="perplexity">{LABELS.perplexity}</option>}
-          {!excludedProviders.includes('gemini') && <option value="gemini">{LABELS.gemini}</option>}
-          {!excludedProviders.includes('deepseek') && <option value="deepseek">{LABELS.deepseek}</option>}
-          {!excludedProviders.includes('copilot') && <option value="copilot">{LABELS.copilot}</option>}
+          <option value="openai">{LABELS.openai}</option>
+          <option value="anthropic">{LABELS.anthropic}</option>
+          <option value="perplexity">{LABELS.perplexity}</option>
+          <option value="gemini">{LABELS.gemini}</option>
+          <option value="deepseek">{LABELS.deepseek}</option>
+          <option value="copilot">{LABELS.copilot}</option>
         </>}
       </select>
 

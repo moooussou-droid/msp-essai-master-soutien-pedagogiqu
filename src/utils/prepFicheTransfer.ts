@@ -3,13 +3,18 @@ import {
   getAllPrepFiches, replaceImportedPrepFiches, PREP_FICHE_PUBLISHER_ID,
   type PrepFiche, type PrepFichePage,
 } from './prepFiches';
+import {
+  matchesRasterImageMime, normalizeRasterImageMime, rasterImageExtension,
+} from './rasterImageSafety';
 
 const TRANSFER_FORMAT = 'msp-prep-fiches-transfer';
 const TRANSFER_VERSION = 1;
 const PUBLISHER_ID = PREP_FICHE_PUBLISHER_ID;
 export const PREP_FICHE_TRANSFER_MAX_BYTES = 200 * 1024 * 1024;
 const MANIFEST_MAX_CHARS = 12 * 1024 * 1024;
+const MAX_TRANSFER_FICHES = 5_000;
 const MAX_TRANSFER_PAGES = 10_000;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES = PREP_FICHE_TRANSFER_MAX_BYTES + MANIFEST_MAX_CHARS * 4 + 64 * 1024;
 
 interface TransferPage {
   path: string;
@@ -58,35 +63,41 @@ function dataUrlByteLength(encoded: string): number {
 
 function dataUrlToBytes(dataUrl: string, title: string): { bytes: Uint8Array; mimeType: string } {
   const match = /^data:(image\/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/]*={0,2})$/i.exec(dataUrl);
-  if (!match || !match[2]) throw new Error(`La page d’image de « ${title} » est illisible.`);
+  const mimeType = match ? normalizeRasterImageMime(match[1]) : null;
+  if (!match || !match[2] || !mimeType) {
+    throw new Error(`La page d’image de « ${title} » n’est pas un format raster autorisé (JPG, PNG, WebP, GIF, BMP ou AVIF).`);
+  }
   try {
     const binary = atob(match[2]);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return { bytes, mimeType: match[1].toLowerCase() };
+    if (bytes.byteLength !== dataUrlByteLength(match[2]) || !matchesRasterImageMime(bytes, mimeType)) {
+      throw new Error('signature invalide');
+    }
+    return { bytes, mimeType };
   } catch {
-    throw new Error(`Impossible de préparer une page de « ${title} » pour le transfert.`);
+    throw new Error(`Le contenu de la page d’image de « ${title} » ne correspond pas à son type annoncé.`);
   }
 }
 
 function extensionForMime(mimeType: string): string {
-  const extensions: Record<string, string> = {
-    'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
-    'image/gif': 'gif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg', 'image/avif': 'avif',
-  };
-  return extensions[mimeType] || 'img';
+  const extension = rasterImageExtension(mimeType);
+  if (!extension) throw new Error('Le format d’image n’est pas pris en charge pour le transfert.');
+  return extension;
 }
 
 function validTransferPage(value: unknown): value is TransferPage {
   const page = value as Partial<TransferPage> | null;
-  return Boolean(page
-    && typeof page.path === 'string'
-    && page.path.startsWith('pages/')
-    && !page.path.startsWith('/')
-    && !page.path.includes('\\')
-    && !page.path.split('/').includes('..')
-    && typeof page.mimeType === 'string'
-    && /^image\/[A-Za-z0-9.+-]{1,80}$/i.test(page.mimeType)
+  if (!page || typeof page.path !== 'string' || typeof page.mimeType !== 'string') return false;
+  const mimeType = normalizeRasterImageMime(page.mimeType);
+  const extension = mimeType ? rasterImageExtension(mimeType) : null;
+  const pathParts = page.path.split('/');
+  return Boolean(mimeType && extension
+    && pathParts.length === 3 && pathParts[0] === 'pages'
+    && /^[A-Za-z0-9_-]{1,180}$/.test(pathParts[1])
+    && new RegExp(`^page-\\d{4,5}\\.${extension}$`, 'i').test(pathParts[2])
+    && !page.path.includes('\\\\')
+    && !pathParts.includes('..')
     && Number.isFinite(page.w) && Number(page.w) > 0 && Number(page.w) <= 50_000
     && Number.isFinite(page.h) && Number(page.h) > 0 && Number(page.h) <= 50_000
     && Number.isSafeInteger(page.size) && Number(page.size) > 0
@@ -124,10 +135,17 @@ function bytesToDataUrl(bytes: Uint8Array, mimeType: string): Promise<string> {
   });
 }
 
+function zipEntryUncompressedSize(entry: unknown): number | null {
+  const raw = (entry as { _data?: { uncompressedSize?: unknown } } | null)?._data?.uncompressedSize;
+  const size = Number(raw);
+  return Number.isSafeInteger(size) && size >= 0 ? size : null;
+}
+
 /** Crée un ZIP hors ligne contenant les fiches publiées et leurs pages image. */
 export async function exportPublishedPrepFichesArchive(): Promise<PrepFicheExportResult> {
   const published = (await getAllPrepFiches()).filter(fiche => fiche.published);
   if (published.length === 0) throw new Error('Aucune fiche publiée à exporter.');
+  if (published.length > MAX_TRANSFER_FICHES) throw new Error('Le paquet dépasse la limite de 5 000 fiches.');
 
   const zip = new JSZip();
   const fiches: TransferFiche[] = [];
@@ -152,6 +170,10 @@ export async function exportPublishedPrepFichesArchive(): Promise<PrepFicheExpor
         throw new Error('Le paquet dépasse la limite de transfert de 200 Mo. Exportez moins de fiches à la fois.');
       }
       const { bytes, mimeType } = dataUrlToBytes(page.dataUrl, fiche.titre);
+      if (!Number.isFinite(page.w) || !Number.isFinite(page.h)
+        || page.w <= 0 || page.h <= 0 || page.w > 50_000 || page.h > 50_000) {
+        throw new Error(`Les dimensions d’une page de « ${fiche.titre} » ne sont pas valides.`);
+      }
       const path = `pages/${safeId(fiche.id)}/page-${String(index + 1).padStart(4, '0')}.${extensionForMime(mimeType)}`;
       zip.file(path, bytes, { binary: true });
       pages.push({ path, w: page.w, h: page.h, mimeType, size: bytes.byteLength });
@@ -178,7 +200,9 @@ export async function exportPublishedPrepFichesArchive(): Promise<PrepFicheExpor
     exportedAt: new Date().toISOString(),
     fiches,
   };
-  zip.file('manifest.json', JSON.stringify(manifest));
+  const manifestText = JSON.stringify(manifest);
+  if (manifestText.length > MANIFEST_MAX_CHARS) throw new Error('Le manifeste du paquet serait trop volumineux pour être réimporté.');
+  zip.file('manifest.json', manifestText);
   zip.file('LISEZ-MOI.txt',
     'Paquet ZIP de secours pour les fiches publiées par Master Soutien Pédagogique.\n'
     + 'Le catalogue cloud se charge manuellement; choisissez les fiches à enregistrer hors connexion.\n'
@@ -203,10 +227,24 @@ export async function importPrepFichesArchive(
   }
 
   let zip: JSZip;
-  try { zip = await JSZip.loadAsync(await file.arrayBuffer(), { checkCRC32: true }); }
+  try { zip = await JSZip.loadAsync(await file.arrayBuffer()); }
   catch { throw new Error('Archive ZIP illisible ou endommagée.'); }
+  let archiveUncompressedBytes = 0;
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue;
+    const uncompressedSize = zipEntryUncompressedSize(entry);
+    if (uncompressedSize === null) throw new Error('L’archive contient une entrée dont la taille décompressée est invalide.');
+    archiveUncompressedBytes += uncompressedSize;
+    if (archiveUncompressedBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+      throw new Error('Le contenu décompressé du paquet dépasse la limite autorisée.');
+    }
+  }
   const manifestEntry = zip.file('manifest.json');
   if (!manifestEntry || manifestEntry.dir) throw new Error('Ce ZIP ne contient pas de manifeste de fiches MSP.');
+  const manifestBytes = zipEntryUncompressedSize(manifestEntry);
+  if (manifestBytes === null || manifestBytes > MANIFEST_MAX_CHARS * 4) {
+    throw new Error('Le manifeste du paquet est trop volumineux.');
+  }
   const manifestText = await manifestEntry.async('text');
   if (manifestText.length > MANIFEST_MAX_CHARS) throw new Error('Le manifeste du paquet est trop volumineux.');
 
@@ -218,6 +256,7 @@ export async function importPrepFichesArchive(
     throw new Error('Format de transfert de fiches MSP non reconnu ou version incompatible.');
   }
   if (manifest.fiches.length === 0) throw new Error('Le paquet ne contient aucune fiche publiée.');
+  if (manifest.fiches.length > MAX_TRANSFER_FICHES) throw new Error('Le paquet dépasse la limite de 5 000 fiches.');
 
   const incomingIds = new Set<string>();
   const pagePaths = new Set<string>();
@@ -261,18 +300,22 @@ export async function importPrepFichesArchive(
     for (const descriptor of fiche.pages) {
       const entry = zip.file(descriptor.path);
       if (!entry || entry.dir) throw new Error(`Une page manque dans le paquet de « ${fiche.titre} ».`);
-      const headerSize = Number((entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize);
-      if (Number.isFinite(headerSize) && headerSize > 0 && headerSize !== descriptor.size) {
+      const headerSize = zipEntryUncompressedSize(entry);
+      if (headerSize === null || headerSize !== descriptor.size) {
         throw new Error(`La taille de la page de « ${fiche.titre} » ne correspond pas au manifeste.`);
       }
       const bytes = await entry.async('uint8array');
       if (bytes.byteLength !== descriptor.size) {
         throw new Error(`La taille de la page de « ${fiche.titre} » ne correspond pas au manifeste.`);
       }
+      const mimeType = normalizeRasterImageMime(descriptor.mimeType);
+      if (!mimeType || !matchesRasterImageMime(bytes, mimeType)) {
+        throw new Error(`Le contenu de la page de « ${fiche.titre} » ne correspond pas à un format raster autorisé.`);
+      }
       actualBytes += bytes.byteLength;
       if (actualBytes > PREP_FICHE_TRANSFER_MAX_BYTES) throw new Error('Le paquet dépasse la limite de 200 Mo.');
       pages.push({
-        dataUrl: await bytesToDataUrl(bytes, descriptor.mimeType),
+        dataUrl: await bytesToDataUrl(bytes, mimeType),
         w: descriptor.w,
         h: descriptor.h,
       });

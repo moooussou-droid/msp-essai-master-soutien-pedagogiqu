@@ -40,7 +40,7 @@ export const PROTECTED_KEYS: string[] = [
   /*
    * v55 : marqueur de l'essai gratuit. Protégé pour que le bouton
    * « Réinitialiser les données locales » ne rende pas un second essai de
-   * 10 h, ce qui viderait l'offre de tout sens. Seul un Super
+   * 2 h, ce qui viderait l'offre de tout sens. Seul un Super
    * Administrateur peut le lever (écran d'administration).
    */
   'msp_trial_used',

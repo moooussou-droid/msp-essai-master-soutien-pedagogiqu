@@ -5,6 +5,7 @@ import { Briefcase, ChevronLeft, ClipboardCopy, GraduationCap, Printer, Search, 
 import { normalizeSearch } from '../utils/textSearch';
 import { copyText } from '../utils/clipboard';
 import { schoolYearLabel } from '../utils/orientation';
+import { sanitizePrintDocument } from '../utils/safeHtml';
 
 interface OrientationItem {
   series: string;
@@ -132,13 +133,13 @@ export default function OrientationPostBacScreen() {
     const win = window.open('', '_blank');
     if (!win) { alert('Votre navigateur a bloqué l’ouverture de la fenêtre d’impression.'); return; }
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    win.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(current.series)} — Orientation post-BAC</title><style>body{font-family:Arial,sans-serif;padding:22px;color:#111}h1{font-size:18px}h2{font-size:14px;margin:16px 0 6px;border-bottom:2px solid #059669;padding-bottom:3px}li{font-size:12.5px;margin:2px 0}.adv{background:#fef3c7;border:1px solid #f59e0b;padding:10px;font-size:12.5px;margin-top:14px}.foot{margin-top:18px;font-size:11px;color:#555;text-align:center;border-top:1px solid #ccc;padding-top:8px}@media print{body{padding:0}}</style></head><body>` +
+    win.document.write(sanitizePrintDocument(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(current.series)} — Orientation post-BAC</title><style>body{font-family:Arial,sans-serif;padding:22px;color:#111}h1{font-size:18px}h2{font-size:14px;margin:16px 0 6px;border-bottom:2px solid #059669;padding-bottom:3px}li{font-size:12.5px;margin:2px 0}.adv{background:#fef3c7;border:1px solid #f59e0b;padding:10px;font-size:12.5px;margin-top:14px}.foot{margin-top:18px;font-size:11px;color:#555;text-align:center;border-top:1px solid #ccc;padding-top:8px}@media print{body{padding:0}}</style></head><body>` +
       `<h1>Orientation après le BAC (${esc(year)}) — Série ${esc(current.series)}</h1><p style="font-size:12px;color:#444">${esc(current.title)}</p>` +
       `<h2>Études possibles</h2><ul>${current.studies.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` +
       `<h2>Matières à renforcer</h2><ul>${current.subjects.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` +
       `<h2>Débouchés professionnels</h2><ul>${current.careers.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` +
       `<div class="adv"><strong>Conseil d'orientation :</strong> ${esc(current.advice)}</div>` +
-      `<p class="foot">Document généré par Master Soutien Pédagogique — ${esc(year)}.</p></body></html>`);
+      `<p class="foot">Document généré par Master Soutien Pédagogique — ${esc(year)}.</p></body></html>`));
     win.document.close();
     win.focus();
     win.onload = () => { win.focus(); win.print(); };

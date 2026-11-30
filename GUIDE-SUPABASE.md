@@ -128,6 +128,16 @@ Cette fonctionnalité concerne uniquement les fiches pédagogiques marquées « 
 4. Les appareils des utilisateurs lisent le manifeste public, téléchargent les pages nouvelles et les gardent dans IndexedDB pour un usage hors ligne. Le déploiement statique peut synchroniser les téléchargements, mais ne peut pas publier; le ZIP manuel reste le recours hors ligne.
 5. Limites appliquées : 45 MB par page, 200 MB par publication; les pages de plus de 6 MiB utilisent un envoi reprenable. La limite globale du projet Supabase reste applicable.
 
+## Étape 3 ter — Publier les poésies, chants, contes et comptines
+
+Ce catalogue est distinct des fiches pédagogiques et des sauvegardes : seules les ressources orales publiées y sont envoyées.
+
+1. Dans **SQL Editor**, exécutez `supabase/migrations/20261107_oral_resources_catalog.sql`. Elle crée le catalogue `msp_oral_resources_catalog` et le bucket public `msp-arts-oraux`, limité aux formats MP3, MP4, TXT, DOC/DOCX et PDF (45 Mo par fichier).
+2. Déployez le **projet source complet** sur Vercel avec l’API `/api/ai/oral-resources`, ainsi que `SUPABASE_URL`, la clé serveur `SUPABASE_SECRET_KEY` (ou la variable legacy `SUPABASE_SERVICE_ROLE_KEY`) et `MSP_AI_SESSION_SECRET`.
+3. L’administrateur principal ou le responsable des ressources ouvre « Poésies, chants, comptines et contes », active l’espace de publication avec un code IA `principal` ou `team`, puis choisit le type et le fichier. Les autres utilisateurs voient le catalogue mis à jour; ils peuvent lire en ligne ou télécharger chaque fichier pour l’avoir hors connexion.
+4. Le catalogue s’actualise à l’ouverture, au retour en ligne et périodiquement tant que la bibliothèque est ouverte. Les ajouts personnels restent locaux et le cloud n’est pas activé pour les autres ressources ou les listes d’élèves.
+5. Le dossier statique `deploy/` peut lire les ressources déjà publiées si la migration est installée, mais ne peut pas publier : cette action exige l’API serveur Vercel.
+
 ## Étape 4 — Récupérer vos 2 clés (1 min)
 
 1. Cliquez sur l'icône **⚙️ « Settings »** (en bas du menu de gauche, ou via « Project Settings »).

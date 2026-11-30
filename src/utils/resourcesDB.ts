@@ -1,4 +1,5 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { canOpenResourceInline } from './resourceFileSafety';
 
 export type ResourceCategory = 'programmes' | 'videos' | 'annonces' | 'publicites' | 'fiches' | 'calendrier' | 'activites' | 'arts-oraux';
 
@@ -95,15 +96,19 @@ export function formatFileSize(bytes?: number): string {
 }
 
 /** Détecte si une URL est une vidéo YouTube et retourne l'ID. */
-export function getYouTubeId(url: string): string | null {
-  const patterns = [
-    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([\w-]{11})/,
-  ];
-  for (const p of patterns) {
-    const m = url.match(p);
-    if (m) return m[1];
-  }
-  return null;
+export function getYouTubeId(value: string): string | null {
+  let url: URL;
+  try { url = new URL(value); } catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  if (!['youtube.com', 'm.youtube.com', 'youtu.be'].includes(host)) return null;
+
+  const id = host === 'youtu.be'
+    ? url.pathname.split('/').filter(Boolean)[0]
+    : url.pathname === '/watch'
+      ? url.searchParams.get('v')
+      : url.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})(?:\/|$)/)?.[1] || null;
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
 /** Ouvre / télécharge une ressource fichier. */
@@ -112,9 +117,9 @@ export function openResourceFile(item: ResourceItem): void {
   const url = URL.createObjectURL(item.blob);
   const link = document.createElement('a');
   link.href = url;
-  // Ouvrir dans un nouvel onglet pour les types visualisables, sinon télécharger
-  const viewable = (item.mimeType || '').match(/^(image|video|audio|application\/pdf|text)/);
-  if (viewable) {
+  // Les documents actifs (HTML, SVG/XML, scripts) sont toujours téléchargés;
+  // seuls les types explicitement inertes sont ouverts dans un nouvel onglet.
+  if (canOpenResourceInline(item.mimeType)) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
   } else {

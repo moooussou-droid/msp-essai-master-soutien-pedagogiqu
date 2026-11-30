@@ -17,8 +17,9 @@
  * 5. Dans "Project Settings > API", copiez :
  *      - Project URL       → collez-le dans SUPABASE_URL ci-dessous
  *      - anon public key   → collez-la dans SUPABASE_ANON_KEY ci-dessous
- * 6. (Sécurité) Activez RLS et ajoutez une policy autorisant insert/select/update
- *    sur les tables `backups` et `licenses` pour le rôle `anon`.
+ * 6. (Sécurité) La table `backups` utilise ses policies de synchronisation chiffrée.
+ *    La table `licenses` est privée : seul le serveur (clé secrète Supabase) y accède;
+ *    ne créez aucune policy `anon` sur les licences.
  *
  * ⚠️ IMPORTANT : Même si ces identifiants sont publics, VOS DONNÉES RESTENT PRIVÉES
  *    car elles sont chiffrées de bout en bout AVANT l'envoi (voir crypto.ts).
@@ -27,7 +28,7 @@
  * Les fiches officielles publiées utilisent en plus la table publique
  * `msp_prep_fiches_catalog` et le bucket public `msp-prep-fiches` : le navigateur
  * ne dispose que d’un accès en lecture. La publication passe exclusivement par
- * les fonctions Vercel avec la clé service-role conservée côté serveur.
+ * les fonctions Vercel avec la clé serveur Supabase conservée côté serveur.
  *
  * Tant que ces valeurs restent vides, les fonctions cloud qui les utilisent
  * restent indisponibles; les fiches déjà téléchargées demeurent locales.

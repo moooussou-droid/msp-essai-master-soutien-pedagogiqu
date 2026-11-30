@@ -21,6 +21,7 @@ import {
 } from '../utils/eduImageEngine';
 import { loadGenerated, saveGenerated, deleteGenerated } from '../utils/eduImageStore';
 import { makePdf } from '../utils/pdfMaker';
+import { escapeHtmlText, sanitizePrintDocument } from '../utils/safeHtml';
 
 const EXAMPLES = [
   'Une école avec le maître et les élèves',
@@ -94,14 +95,24 @@ export default function ImageGeneratorScreen() {
     setBusy(false);
   }
 
-  function printImage(img: GeneratedImage) {
+  async function printImage(img: GeneratedImage) {
     const w = window.open('', '_blank');
     if (!w) { window.print(); return; }
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${img.title}</title>
-      <style>body{margin:0;display:flex;align-items:center;justify-content:center}svg{width:100%;height:auto}</style>
-      </head><body>${img.svg}</body></html>`);
-    w.document.close();
-    setTimeout(() => w.print(), 300);
+    try {
+      const title = escapeHtmlText(img.title);
+      // Convert the app-generated SVG to inert PNG before passing it through
+      // the printable-document sanitizer, which rejects untrusted SVG data URLs.
+      const imageUrl = await svgToPngDataUrl(img.svg, 1600);
+      const printable = sanitizePrintDocument(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+        <style>body{margin:0;display:flex;align-items:center;justify-content:center}img{width:100%;height:auto}</style>
+        </head><body><img src="${imageUrl}" alt="${title}"></body></html>`);
+      w.document.write(printable);
+      w.document.close();
+      setTimeout(() => w.print(), 300);
+    } catch {
+      w.close();
+      notify('Impression impossible sur cet appareil.');
+    }
   }
 
   const header = (

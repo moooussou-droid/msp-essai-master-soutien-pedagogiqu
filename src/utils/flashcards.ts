@@ -2,6 +2,7 @@
  * Cartes de vocabulaire imprimables (flashcards) pour la classe.
  * Génère un document HTML propre : 2 colonnes, découpables, 100 % hors-ligne.
  */
+import { sanitizePrintDocument } from './safeHtml';
 
 export interface FlashcardItem {
   title: string;
@@ -67,7 +68,7 @@ export function buildFlashcardHtml(items: FlashcardItem[], opts: FlashcardOption
 export function printFlashcards(items: FlashcardItem[], opts: FlashcardOptions = {}): boolean {
   const win = window.open('', '_blank');
   if (!win) return false;
-  win.document.write(buildFlashcardHtml(items, opts));
+  win.document.write(sanitizePrintDocument(buildFlashcardHtml(items, opts)));
   win.document.close();
   win.focus();
   win.onload = () => { win.focus(); win.print(); };

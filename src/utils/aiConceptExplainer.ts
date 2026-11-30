@@ -25,7 +25,6 @@ const providerLabel: Record<ConceptAIProvider, string> = {
   openai: 'ChatGPT',
   copilot: 'Azure OpenAI',
   anthropic: 'Claude Anthropic',
-  mistral: 'Mistral AI',
   perplexity: 'Perplexity',
   gemini: 'Google Gemini',
   deepseek: 'DeepSeek',

@@ -13,6 +13,7 @@ import { makePdf } from './pdfMaker';
 import { signatureFor } from './documentSignature';
 import { BookItem } from './library';
 import { getProfile } from './userProfile';
+import { sanitizePrintDocument } from './safeHtml';
 
 /** Nom de fichier sûr, sans accent ni caractère spécial. */
 function safeName(s: string): string {
@@ -79,7 +80,7 @@ export function printBook(book: BookItem): void {
     .map((p) => `<p>${escapeHtml(p)}</p>`)
     .join('');
 
-  w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+  w.document.write(sanitizePrintDocument(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
 <title>${escapeHtml(book.title)}</title>
 <style>
   body{font-family:Georgia,'Times New Roman',serif;margin:18mm 16mm;color:#111;line-height:1.55}
@@ -93,7 +94,7 @@ export function printBook(book: BookItem): void {
 <div class="meta">${escapeHtml([book.author, book.level, book.category].filter(Boolean).join(' — '))}</div>
 ${corps}
 <div class="sign">${escapeHtml(sign)}</div>
-</body></html>`);
+</body></html>`));
   w.document.close();
   w.focus();
   setTimeout(() => w.print(), 350);

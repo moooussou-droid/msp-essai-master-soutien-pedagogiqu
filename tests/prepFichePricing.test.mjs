@@ -10,7 +10,7 @@ test('la personnalisation des fiches coûte 3 F par page, y compris dans la dema
   try {
     writeFileSync(join(tempDir, 'package.json'), '{"type":"commonjs"}');
     await build({
-      entryPoints: ['src/utils/prepFiches.ts', 'src/utils/coursePayment.ts'],
+      entryPoints: ['src/utils/prepFiches.ts', 'src/utils/coursePayment.ts', 'src/utils/rasterImageSafety.ts'],
       outbase: 'src/utils',
       outdir: tempDir,
       bundle: false,

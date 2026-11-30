@@ -13,6 +13,7 @@ import {
   isPreviewablePdf,
 } from '../utils/classDocuments';
 import { hasAdminRole } from '../utils/adminSession';
+import { escapeHtmlText, sanitizePrintDocument } from '../utils/safeHtml';
 
 const LABELS: Record<ClassDocumentType, { title: string; help: string; accept: string }> = {
   programme: {
@@ -149,10 +150,6 @@ export default function ClassDocumentsScreen({ type }: { type: ClassDocumentType
   );
 }
 
-function escapeHtml(text: string) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 function downloadBlob(doc: ClassDocument) {
   // URL créée sur demande puis libérée après 4 s (délai nécessaire sur Android)
   const objectUrl = URL.createObjectURL(doc.blob);
@@ -170,19 +167,26 @@ function printDocument(doc: ClassDocument) {
   if (!win) return;
   if (isPreviewablePdf(doc)) {
     const objectUrl = URL.createObjectURL(doc.blob);
-    win.document.write(
-      `<html><head><title>${doc.fileName}</title></head>` +
-      `<body style="margin:0"><iframe src="${objectUrl}" style="border:none;width:100%;height:100vh"></iframe>` +
-      `<scr` + `ipt>window.onload=()=>setTimeout(()=>window.print(),700);</scr` + `ipt></body></html>`
-    );
+    win.document.open();
+    win.document.write('<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"></body></html>');
     win.document.close();
+    win.document.title = doc.fileName;
+    const frame = win.document.createElement('iframe');
+    frame.src = objectUrl;
+    frame.title = doc.fileName;
+    frame.style.cssText = 'border:none;width:100%;height:100vh';
+    frame.onload = () => setTimeout(() => { win.focus(); win.print(); }, 700);
+    win.document.body.replaceChildren(frame);
     setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
   } else if (doc.extractedText) {
-    win.document.write(
-      `<html><head><title>${doc.fileName}</title>` +
+    const title = escapeHtmlText(doc.fileName);
+    const text = escapeHtmlText(doc.extractedText);
+    const printable = sanitizePrintDocument(
+      `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>` +
       `<style>body{font-family:sans-serif;padding:28px;line-height:1.7;white-space:pre-wrap;color:#111}</style>` +
-      `<style>@media print{body{padding:0}}</style></head><body>${escapeHtml(doc.extractedText)}</body></html>`
+      `<style>@media print{body{padding:0}}</style></head><body>${text}</body></html>`,
     );
+    win.document.write(printable);
     win.document.close();
     win.onload = () => { win.focus(); win.print(); };
   } else {

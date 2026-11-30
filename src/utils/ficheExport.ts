@@ -6,6 +6,7 @@
 import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import type { GeneratedLessonPlan } from './aiLessonGenerator';
+import { sanitizePrintDocument } from './safeHtml';
 
 function esc(s: string): string {
   return s
@@ -255,6 +256,7 @@ ${checksHtml}
     return;
   }
   win.document.open();
-  win.document.write(html);
+  win.document.write(sanitizePrintDocument(html));
   win.document.close();
+  win.onload = () => { win.focus(); win.print(); };
 }

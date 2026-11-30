@@ -1,16 +1,16 @@
 /**
- * VERSION D'ESSAI GRATUITE — 20 HEURES (v55).
+ * VERSION D'ESSAI GRATUITE — 2 HEURES.
  *
  * ── OBJECTIF ─────────────────────────────────────────────────────────
  * Permettre à un prospect d'utiliser l'application **sans aucun code**
- * pendant 6 heures, afin qu'il en prenne goût avant de s'abonner.
+ * pendant 2 heures, afin qu'il en prenne goût avant de s'abonner.
  * Passé ce délai, l'accès se ferme et l'écran d'abonnement reprend la
  * main.
  *
- * ── POURQUOI 10 HEURES DE TEMPS RÉEL, ET NON 10 HEURES D'USAGE ──────
+ * ── POURQUOI DEUX HEURES DE TEMPS RÉEL, ET NON D'USAGE ──────────────
  * Le décompte part du **premier lancement** et court en continu, même
  * application fermée. C'est le comportement attendu d'une « offre de
- * 6 heures » : mesurer le temps réellement passé dans l'application
+ * 2 heures » : mesurer le temps réellement passé dans l'application
  * supposerait de suivre chaque session, ce qui serait à la fois plus
  * lourd et plus facile à contourner.
  *
@@ -37,8 +37,8 @@ export const TRIAL_KEY = 'msp_trial';
 /** Marqueur indépendant : « un essai a déjà été consommé sur cet appareil ». */
 export const TRIAL_USED_KEY = 'msp_trial_used';
 
-/** Durée de l'essai : 6 heures, en millisecondes. */
-export const TRIAL_HOURS = 6;
+/** Durée de l'essai : 2 heures, en millisecondes. */
+export const TRIAL_HOURS = 2;
 export const TRIAL_DURATION_MS = TRIAL_HOURS * 3_600_000;
 
 export interface TrialState {
@@ -86,6 +86,15 @@ export function getTrial(): TrialState | null {
   return read<TrialState>(TRIAL_KEY);
 }
 
+/** Réduit aussi les essais déjà créés à la durée actuelle, sans les prolonger. */
+function capTrialDuration(state: TrialState): TrialState {
+  if (!Number.isFinite(state.startedAt)) return state;
+  const maximumExpiry = state.startedAt + TRIAL_DURATION_MS;
+  const storedExpiry = Number.isFinite(state.expiresAt) ? state.expiresAt : maximumExpiry;
+  const expiresAt = Math.min(storedExpiry, maximumExpiry);
+  return expiresAt === state.expiresAt ? state : { ...state, expiresAt };
+}
+
 /**
  * Démarre l'essai s'il n'a jamais été lancé.
  * Renvoie l'état courant ; ne redémarre JAMAIS un essai déjà consommé.
@@ -94,12 +103,13 @@ export function startTrial(name?: string, now: number = Date.now()): TrialState 
   const existing = getTrial();
   if (existing) {
     /*
-     * ⚠️ Ne PAS renvoyer un essai deja termine comme s'il etait valide :
-     * l'appelant croirait l'acces ouvert. Un essai clos, ou dont la duree
-     * est ecoulee, renvoie `null` — seul un essai encore valable est rendu.
+     * Ramène les anciens essais à la nouvelle durée sans jamais les prolonger.
+     * Un essai clos ou arrivé à échéance renvoie `null`.
      */
-    const fini = existing.ended === true || now >= existing.expiresAt;
-    return fini ? null : existing;
+    const normalized = capTrialDuration(existing);
+    if (normalized !== existing) write(TRIAL_KEY, normalized);
+    const fini = normalized.ended === true || now >= normalized.expiresAt;
+    return fini ? null : normalized;
   }
   if (trialAlreadyUsed()) return null;
 
@@ -146,8 +156,10 @@ const EMPTY: TrialStatus = {
  * téléphone pour prolonger indéfiniment la période gratuite.
  */
 export function trialStatus(now: number = Date.now()): TrialStatus {
-  const t = getTrial();
-  if (!t) return EMPTY;
+  const stored = getTrial();
+  if (!stored) return EMPTY;
+  const t = capTrialDuration(stored);
+  if (t !== stored) write(TRIAL_KEY, t);
 
   // Recul de l'horloge : on tolère 5 minutes (synchronisation réseau).
   const TOLERANCE = 5 * 60_000;

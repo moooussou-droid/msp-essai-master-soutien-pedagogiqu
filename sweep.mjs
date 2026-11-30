@@ -2,7 +2,9 @@
 import { chromium } from 'playwright';
 import { readFileSync } from 'fs';
 
-const BASE='http://localhost:5173';
+const BASE=process.env.MSP_SWEEP_BASE || 'http://localhost:5173';
+const sweepTarget=new URL(BASE);
+if(!['localhost','127.0.0.1','[::1]'].includes(sweepTarget.hostname)) throw new Error('The route sweep may seed local admin state only on localhost.');
 const src=readFileSync('src/App.tsx','utf8');
 // routes statiques (sans parametre :id)
 const routes=[...new Set([...src.matchAll(/path="(\/[a-z0-9-]*)"/g)].map(m=>m[1]))].filter(r=>!r.includes(':'));
@@ -14,7 +16,7 @@ const all=[...new Set([...routes,...modRoutes])].sort();
 const b=await chromium.launch();
 const ctx=await b.newContext({viewport:{width:412,height:915}});
 await ctx.addInitScript(()=>{
-  localStorage.setItem('msp_activation',JSON.stringify({activated:true,code:'MSP-Catalyste@@007-2026',name:'MOISE OUSSOU',activatedAt:Date.now(),plan:'complet'}));
+  localStorage.setItem('msp_activation',JSON.stringify({activated:true,code:'E2E_TEST_ONLY_NOT_A_LICENSE',name:'Utilisateur de test',activatedAt:Date.now(),plan:'complet'}));
   localStorage.setItem('msp_profile',JSON.stringify({teacherName:'MOISE OUSSOU',schoolName:'EPP NIMBO'}));
   localStorage.setItem('msp_admin_dashboard_session','owner');
   const g=localStorage.getItem;

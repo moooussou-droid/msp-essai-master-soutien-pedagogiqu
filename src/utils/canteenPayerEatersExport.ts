@@ -12,6 +12,7 @@ import {
 } from './canteenPayerEaters';
 import { getProfile } from './userProfile';
 import { signatureFor } from './documentSignature';
+import { sanitizePrintDocument } from './safeHtml';
 
 function frDate(iso: string): string {
   if (!iso) return '—';
@@ -226,7 +227,7 @@ export function printPayerEaters(
       <td class="n">${r.eaterBoys}</td><td class="n">${r.eaterGirls}</td><td class="n b">${r.eaterTotal}</td>
     </tr>`).join('');
 
-  win.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8">
+  win.document.write(sanitizePrintDocument(`<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <title>Relevé payeurs-mangeurs</title>
 <style>
   @page { size: A4 landscape; margin: 12mm; }
@@ -265,6 +266,7 @@ export function printPayerEaters(
 ${survey.note ? `<p style="font-size:12px">Observation : ${escapeHtml(survey.note)}</p>` : ''}
 <div class="sig">${escapeHtml(signatureFor('application') || '')}</div>
 <script>window.onload=function(){window.print()}<\/script>
-</body></html>`);
+</body></html>`));
   win.document.close();
+  win.onload = () => { win.focus(); win.print(); };
 }

@@ -23,6 +23,9 @@
 
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import jsPDF from 'jspdf';
+import {
+  normalizeRasterImageMime, sniffRasterImageMime, type RasterImageMimeType,
+} from './rasterImageSafety';
 
 /** Prix de la personnalisation du filigrane : 3 F par page. */
 export const PRICE_PER_PAGE = 3;
@@ -313,20 +316,44 @@ export function setUserWatermark(text: string): void {
 /* Extraction des pages depuis un fichier (image ou PDF)               */
 /* ------------------------------------------------------------------ */
 
-function readFileAsDataURL(file: File): Promise<string> {
+function readFileAsDataURL(file: File, mimeType: RasterImageMimeType): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
+    reader.onload = () => typeof reader.result === 'string'
+      ? resolve(reader.result)
+      : reject(new Error('Impossible de lire le fichier image.'));
+    reader.onerror = () => reject(reader.error || new Error('Impossible de lire le fichier image.'));
+    // Tag the data URL with the format verified from its bytes, not the caller-controlled File.type.
+    reader.readAsDataURL(file.slice(0, file.size, mimeType));
   });
 }
 
+async function rasterMimeForFile(file: File): Promise<RasterImageMimeType> {
+  const declaredMime = normalizeRasterImageMime(file.type);
+  if (file.type.toLowerCase().startsWith('image/') && !declaredMime) {
+    throw new Error(`Format d’image non pris en charge : ${file.type}. Utilisez JPG, PNG, WebP, GIF, BMP ou AVIF.`);
+  }
+  const header = new Uint8Array(await file.slice(0, Math.min(file.size, 256)).arrayBuffer());
+  const detectedMime = sniffRasterImageMime(header);
+  if (!detectedMime) {
+    throw new Error(`Le fichier « ${file.name} » n’est pas une image raster JPG, PNG, WebP, GIF, BMP ou AVIF valide.`);
+  }
+  if (declaredMime && declaredMime !== detectedMime) {
+    throw new Error(`Le type annoncé pour « ${file.name} » ne correspond pas au contenu réel du fichier.`);
+  }
+  return detectedMime;
+}
+
 function imageDimensions(dataUrl: string): Promise<{ w: number; h: number }> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve({ w: img.naturalWidth || 1000, h: img.naturalHeight || 1400 });
-    img.onerror = () => resolve({ w: 1000, h: 1400 });
+    img.onload = () => {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) resolve({ w, h });
+      else reject(new Error('Les dimensions de cette image ne sont pas valides.'));
+    };
+    img.onerror = () => reject(new Error('Le fichier image ne peut pas être décodé par ce navigateur.'));
     img.src = dataUrl;
   });
 }
@@ -372,19 +399,21 @@ export async function extractPages(
 ): Promise<PrepFichePage[]> {
   const pages: PrepFichePage[] = [];
   for (const file of files) {
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+    const isPdf = file.type.toLowerCase() === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const isImageCandidate = file.type.toLowerCase().startsWith('image/')
+      || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name);
     if (isPdf) {
       onProgress?.(`Conversion du PDF « ${file.name} »…`);
       const pdfPages = await pdfToPages(file, (d, t) => onProgress?.(`PDF « ${file.name} » : page ${d}/${t}…`));
       pages.push(...pdfPages);
-    } else if (isImg) {
+    } else if (isImageCandidate) {
       onProgress?.(`Ajout de l'image « ${file.name} »…`);
-      const dataUrl = await readFileAsDataURL(file);
+      const mimeType = await rasterMimeForFile(file);
+      const dataUrl = await readFileAsDataURL(file, mimeType);
       const { w, h } = await imageDimensions(dataUrl);
       pages.push({ dataUrl, w, h });
     } else {
-      throw new Error(`Format non supporté : ${file.name}. Utilisez des images (JPG/PNG) ou un PDF.`);
+      throw new Error(`Format non supporté : ${file.name}. Utilisez une image raster JPG, PNG, WebP, GIF, BMP ou AVIF, ou un PDF.`);
     }
   }
   return pages;

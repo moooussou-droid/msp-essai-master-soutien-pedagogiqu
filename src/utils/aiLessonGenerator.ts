@@ -1,4 +1,4 @@
-export type AIProvider = 'local' | 'local_llm' | 'gemini' | 'openai' | 'anthropic' | 'copilot' | 'mistral' | 'deepseek' | 'perplexity';
+export type AIProvider = 'local' | 'local_llm' | 'gemini' | 'openai' | 'anthropic' | 'copilot' | 'deepseek' | 'perplexity';
 export type GenerationKind = 'fiche' | 'exercices' | 'cours_en_ligne';
 export type PedagogicalStandard = 'FICHE_REFERENCE' | 'APC_BENIN' | 'PPO' | 'COMPETENCE' | 'DIFFERENCIATION' | 'BLOOM' | 'UNIVERSAL_DESIGN';
 
@@ -254,15 +254,14 @@ export function getAISettings(): AISettings {
   return { provider: 'local_llm', models: {} };
 }
 
-/** Mistral reste disponible pour le chat général, mais pas pour les fiches pédagogiques. */
+/** Réglages de génération validés contre les fournisseurs actuellement proposés. */
 export function getLessonAISettings(): AISettings {
-  const settings = getAISettings();
-  return settings.provider === 'mistral' ? { ...settings, provider: 'local_llm' } : settings;
+  return getAISettings();
 }
 
 /** Ne garde que le fournisseur et les IDs de modèles non sensibles; jamais les clés API. */
 function withDefaults(settings: Partial<AISettings>): AISettings {
-  const allowed: AIProvider[] = ['local', 'local_llm', 'gemini', 'openai', 'anthropic', 'copilot', 'mistral', 'deepseek', 'perplexity'];
+  const allowed: AIProvider[] = ['local', 'local_llm', 'gemini', 'openai', 'anthropic', 'copilot', 'deepseek', 'perplexity'];
   const provider = allowed.includes(settings.provider as AIProvider) ? settings.provider as AIProvider : 'local_llm';
   const models: Partial<Record<AIProvider, string>> = {};
   for (const id of allowed) {
@@ -588,9 +587,6 @@ export async function generateLessonPlan(
   input: LessonPromptInput,
   options: { allowExternal?: boolean } = {},
 ): Promise<GeneratedLessonPlan> {
-  if (settings.provider === 'mistral') {
-    throw new Error('Mistral n’est pas disponible pour la génération de fiches pédagogiques. Choisissez un autre fournisseur, Qwen3 local ou le moteur hors ligne.');
-  }
   if (settings.provider === 'local') return generateWithLocal(input);
   if (settings.provider === 'local_llm') {
     const localInput: LessonPromptInput = {

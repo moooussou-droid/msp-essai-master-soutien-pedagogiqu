@@ -24,11 +24,10 @@ import { generateLocalLesson } from '../utils/localPedagogicalEngine';
 import { generateLessonPlan, getLessonAISettings, saveAISettings, type AIProvider, type AISettings, type GeneratedLessonPlan } from '../utils/aiLessonGenerator';
 import { getLocalLLMStatus, subscribeLocalLLMStatus } from '../utils/localLLM';
 import AIOnlineAccessPanel from './AIOnlineAccessPanel';
-import type { AIGatewaySession, AIProviderAvailability, OnlineAIProvider } from '../utils/aiGateway';
+import type { AIGatewaySession, AIProviderAvailability } from '../utils/aiGateway';
 import { downloadFicheDocx, printFiche } from '../utils/ficheExport';
 
 const FICHES_KEY = 'msp_fiches_pedagogiques';
-const LESSON_EXCLUDED_PROVIDERS: readonly OnlineAIProvider[] = ['mistral'];
 
 interface Msg {
   role: 'bot' | 'user';
@@ -43,7 +42,6 @@ const AI_PROVIDER_LABELS: Record<AIProvider, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic Claude',
   copilot: 'Microsoft Copilot / Azure OpenAI',
-  mistral: 'Mistral (non disponible pour les fiches)',
   deepseek: 'DeepSeek',
   perplexity: 'Perplexity',
 };
@@ -263,11 +261,7 @@ export default function AIAssistantChatScreen() {
           onProvidersChange={setGatewayProviders}
           onSessionChange={setGatewaySession}
           title="Moteur IA — local ou en ligne"
-          excludedProviders={LESSON_EXCLUDED_PROVIDERS}
         />
-        <p className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950">
-          Mistral n’est pas proposé pour générer des fiches dans cet agent. Il reste disponible dans le chat général de l’application.
-        </p>
         {messages.map((m, i) => (
           <div key={i} className={`flex gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             {m.role === 'bot' && (

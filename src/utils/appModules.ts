@@ -257,6 +257,13 @@ export const APP_MODULES: AppModule[] = [
         tone: 'blue',
       },
       {
+        path: '/revisions-intelligentes',
+        title: 'Révisions intelligentes hors ligne',
+        description: 'Créez des cartes question/réponse, évaluez votre rappel et révisez chaque notion au bon moment, sans connexion.',
+        icon: 'Sparkles',
+        tone: 'purple',
+      },
+      {
         path: '/assistant-ia-en-ligne',
         title: 'Assistant IA conversationnel — local et en ligne',
         description: 'Questions et explications avec Qwen3 local après téléchargement, ou un fournisseur en ligne après confirmation. La génération de fiches par IA est désactivée dans ce chat.',
@@ -278,7 +285,7 @@ export const APP_MODULES: AppModule[] = [
     title: 'Poésies, chants, comptines et contes',
     tagline: 'Des textes et médias pour faire vivre l’oral en classe',
     description:
-      'Une médiathèque hors connexion pour la Maternelle et le Primaire : textes originaux, lecture vocale, ajout d’audios/vidéos et transfert manuel des ressources entre appareils par ZIP.',
+      'Une médiathèque pour la Maternelle et le Primaire : l’administration publie des poésies, chants, contes et comptines en MP3, MP4, TXT, DOC/DOCX ou PDF, consultables par tous et téléchargeables pour le hors-ligne. Les ajouts personnels restent locaux et transférables par ZIP.',
     icon: 'Music2',
     tone: 'purple',
     subModules: [

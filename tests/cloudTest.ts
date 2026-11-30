@@ -6,7 +6,7 @@
  * 2. Envoie sur Supabase (table backups) — même requête que pushToCloud
  * 3. Relit et déchiffre — même requête que pullFromCloud
  * 4. Vérifie l'upsert (réécriture du même sync_code)
- * 5. Teste verifyLicenseOnline (code bidon → 'notfound')
+ * 5. Teste verifyLicenseOnline (code bidon → 'not_found' ou service indisponible)
  */
 import { encryptData, decryptData, hashText } from '../src/utils/crypto';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, isCloudConfigured } from '../src/utils/cloudConfig';
@@ -83,8 +83,8 @@ async function main() {
   ok(refus, 'Mauvais mot de passe → erreur (aucune fuite de données)');
 
   console.log('\n═══ 6. Table licenses (validation des codes) ═══');
-  const status = await verifyLicenseOnline('Enseignant Test', 'AAAA-BBBB-CCCC-DDDD');
-  ok(status === 'notfound', `Code bidon → 'notfound' (obtenu: ${status})`);
+  const status = await verifyLicenseOnline('MSP1.invalid');
+  ok(status === 'not_found' || status === 'unavailable', `Code bidon → absent du registre ou service non configuré (obtenu: ${status})`);
 
   console.log('\n════════════════════════════════════');
   console.log(`RÉSULTAT CLOUD : ${pass} réussis, ${fail} échoués`);

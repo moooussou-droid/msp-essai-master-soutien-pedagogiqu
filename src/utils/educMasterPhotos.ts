@@ -10,6 +10,7 @@
  */
 import JSZip from 'jszip';
 import { ClassData, Student } from './database';
+import { escapeSpreadsheetCsvCell } from './csvSafety';
 
 export interface PhotoReadiness {
   ready: boolean;
@@ -116,7 +117,7 @@ function safeZipBase(value: string): string {
 }
 
 function csvCell(value: string | number): string {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+  return escapeSpreadsheetCsvCell(value);
 }
 
 /**

@@ -11,6 +11,7 @@
  */
 import { makePdf } from './pdfMaker';
 import { signatureFor } from './documentSignature';
+import { escapeHtmlText, sanitizeHtmlFragment, sanitizePrintDocument } from './safeHtml';
 import {
   OhadaBalance, InventoryItem, BudgetTracking, BudgetTotals,
   DailySummary, RevenueEntry, ExpenseEntry,
@@ -477,9 +478,12 @@ function roundSafe(n: number): number {
 export function printAccountingDocument(title: string, bodyHtml: string, school: string): void {
   const w = window.open('', '_blank');
   if (!w) return;
-  const sign = signatureFor('application') || '';
-  w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
-<title>${title}</title>
+  const safeTitle = escapeHtmlText(title);
+  const safeSchool = escapeHtmlText(school);
+  const safeBody = sanitizeHtmlFragment(bodyHtml);
+  const sign = escapeHtmlText(signatureFor('application') || '');
+  const printable = sanitizePrintDocument(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+<title>${safeTitle}</title>
 <style>
   body{font-family:Arial,Helvetica,sans-serif;margin:18mm 14mm;color:#111}
   h1{font-size:18pt;margin:0 0 2mm}
@@ -493,10 +497,11 @@ export function printAccountingDocument(title: string, bodyHtml: string, school:
   .sign{margin-top:10mm;font-size:8.5pt;color:#666;border-top:1px solid #ccc;padding-top:2mm}
   @media print{ @page{ size:A4; margin:12mm } }
 </style></head><body>
-<h1>${title}</h1><div class="etab">${school}</div>
-${bodyHtml}
+<h1>${safeTitle}</h1><div class="etab">${safeSchool}</div>
+${safeBody}
 <div class="sign">${sign}</div>
 </body></html>`);
+  w.document.write(printable);
   w.document.close();
   w.focus();
   setTimeout(() => w.print(), 350);

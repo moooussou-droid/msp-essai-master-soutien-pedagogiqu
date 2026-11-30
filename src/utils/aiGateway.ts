@@ -1,4 +1,4 @@
-export const ONLINE_AI_PROVIDERS = ['openai', 'anthropic', 'mistral', 'perplexity', 'gemini', 'deepseek', 'copilot'] as const;
+export const ONLINE_AI_PROVIDERS = ['openai', 'anthropic', 'perplexity', 'gemini', 'deepseek', 'copilot'] as const;
 export type OnlineAIProvider = typeof ONLINE_AI_PROVIDERS[number];
 
 export interface AIProviderAvailability {

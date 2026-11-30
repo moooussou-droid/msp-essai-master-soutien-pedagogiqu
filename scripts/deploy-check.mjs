@@ -20,6 +20,16 @@ const DEPLOY = join(process.cwd(), 'deploy');
 const ok = (b) => (b ? '✅' : '❌');
 const hr = '─'.repeat(62);
 
+function containsSupabaseServiceRoleJwt(bundle) {
+  const tokens = bundle.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g) || [];
+  return tokens.some((token) => {
+    try {
+      const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+      return payload?.role === 'service_role' || payload?.role === 'supabase_admin';
+    } catch { return false; }
+  });
+}
+
 console.log('\n' + '═'.repeat(62));
 console.log('  ASSISTANT DE PUBLICATION — MASTER SOUTIEN PÉDAGOGIQUE');
 console.log('═'.repeat(62));
@@ -89,10 +99,15 @@ for (const [label, dir] of [['dist', DIST], ['deploy', DEPLOY]]) {
   if (!noOversizedWasm) allOk = false;
 
   const workerPath = join(dir, 'assets/localLLMWorker.js');
-  const workerUsesCompressedWasm = existsSync(workerPath)
-    && readFileSync(workerPath, 'utf8').includes('ort-wasm-simd-threaded.asyncify.wasm.gz');
+  const workerCode = existsSync(workerPath) ? readFileSync(workerPath, 'utf8') : '';
+  const workerUsesCompressedWasm = workerCode.includes('ort-wasm-simd-threaded.asyncify.wasm.gz');
   console.log(`  ${ok(workerUsesCompressedWasm)} ${label} Web Worker demande le WASM gzip`);
   if (!workerUsesCompressedWasm) allOk = false;
+
+  const qwen3RuntimePresent = workerCode.includes('onnx-community/Qwen3-0.6B-ONNX')
+    && workerCode.includes('Qwen3ForCausalLM');
+  console.log(`  ${ok(qwen3RuntimePresent)} ${label} Web Worker conserve le modèle et l’architecture Qwen3`);
+  if (!qwen3RuntimePresent) allOk = false;
 }
 
 function hasWasmGzipHeaders(configPath) {
@@ -115,11 +130,14 @@ if (!preservesModelCache) allOk = false;
 const apiRequired = [
   'api/ai/chat.js',
   'api/ai/prep-fiches.js',
+  'api/ai/oral-resources.js',
+  'server/oralResourceCloud.js',
   'api/ai/providers.js',
   'api/ai/session.js',
   'server/aiGateway.js',
   'supabase/migrations/20261104_ai_gateway.sql',
   'supabase/migrations/20261106_prep_fiches_catalog.sql',
+  'supabase/migrations/20261107_oral_resources_catalog.sql',
 ];
 const apiPresent = apiRequired.every((file) => existsSync(join(process.cwd(), file)));
 console.log(`  ${ok(apiPresent)} sources des fonctions IA et migration Supabase présentes`);
@@ -129,28 +147,42 @@ try {
   const config = JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8'));
   aiFunctionConfigOk = config.functions?.['api/ai/chat.js']?.maxDuration >= 90
     && config.functions?.['api/ai/prep-fiches.js']?.maxDuration > 0
+    && config.functions?.['api/ai/oral-resources.js']?.maxDuration > 0
     && config.functions?.['api/ai/session.js']?.maxDuration > 0
     && config.functions?.['api/ai/providers.js']?.maxDuration > 0;
 } catch { /* vercel.json absent ou invalide */ }
-console.log(`  ${ok(aiFunctionConfigOk)} vercel.json configure les quatre fonctions /api/ai/* et un délai suffisant pour le fournisseur`);
+console.log(`  ${ok(aiFunctionConfigOk)} vercel.json configure les cinq fonctions /api/ai/* et un délai suffisant pour le fournisseur`);
 if (!aiFunctionConfigOk) allOk = false;
 const forbiddenBrowserStrings = [
-  'api.openai.com', 'api.anthropic.com', 'api.mistral.ai', 'api.perplexity.ai',
+  'api.openai.com', 'api.anthropic.com', 'api.perplexity.ai',
   'api.deepseek.com', 'generativelanguage.googleapis.com', 'OPENAI_API_KEY',
-  'ANTHROPIC_API_KEY', 'MISTRAL_API_KEY', 'PERPLEXITY_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY',
-  'SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
+  'ANTHROPIC_API_KEY', 'PERPLEXITY_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY',
+  'AZURE_OPENAI_API_KEY', 'SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
+  'MSP_ADMIN_PASSWORD', 'MSP_ADMIN_SESSION_SECRET', 'MSP_LICENSE_PRIVATE_KEY', 'MSP_AI_SESSION_SECRET',
 ];
 for (const [label, dir] of [['dist', DIST], ['deploy', DEPLOY]]) {
   const assetsDir = join(dir, 'assets');
   const jsFiles = existsSync(assetsDir) ? readdirSync(assetsDir).filter((file) => file.endsWith('.js')) : [];
   const bundle = jsFiles.map((file) => readFileSync(join(assetsDir, file), 'utf8')).join('\\n');
-  const browserSecretsSafe = jsFiles.length > 0 && !forbiddenBrowserStrings.some((marker) => bundle.includes(marker));
+  const browserSecretsSafe = jsFiles.length > 0
+    && !forbiddenBrowserStrings.some((marker) => bundle.includes(marker))
+    && !containsSupabaseServiceRoleJwt(bundle)
+    && !/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(bundle);
   console.log(`  ${ok(browserSecretsSafe)} ${label} navigateur sans endpoint direct ni secret serveur`);
   if (!browserSecretsSafe) allOk = false;
+
+  // Chaque build distribuable doit embarquer uniquement la clé PUBLIQUE Ed25519
+  // nécessaire à la vérification hors ligne des licences MSP1.
+  const licensePublicKeyPresent = /MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=/.test(bundle);
+  console.log(`  ${ok(licensePublicKeyPresent)} ${label} contient la clé publique Ed25519 MSP1 requise pour l’activation`);
+  if (!licensePublicKeyPresent) {
+    console.error(`⚠️ ${label}: configurez VITE_MSP_LICENSE_PUBLIC_KEY (clé publique uniquement), reconstruisez, puis revérifiez.`);
+    allOk = false;
+  }
 }
 
 if (!allOk) {
-  console.error('❌ Publication non prête → exécutez : npm run build:lowmem, puis relancez cette commande.');
+  console.error('❌ Publication non prête → corrigez les vérifications en échec ci-dessus, reconstruisez, puis relancez npm run deploy:check.');
   process.exit(1);
 }
 const size = Math.round(statSync(join(DEPLOY, 'index.html')).size / 1024);
@@ -173,7 +205,7 @@ console.log('  1. Construisez avec npm run build:lowmem, puis publiez le contenu
 console.log('  2. Le runtime ONNX complet est stocké en .wasm.gz (<25 Mo/fichier) et servi avec Content-Encoding:gzip.');
 console.log('  3. Le moteur à canevas, le LLM Qwen3 sur appareil et les exports hors ligne restent disponibles.');
 console.log('  4. Le modèle Qwen3 (moins de 1 Go selon le backend) se télécharge à la demande, puis fonctionne hors ligne si le cache est conservé.');
-console.log('  5. Les fiches publiées peuvent être téléchargées depuis le catalogue Supabase public, mais une publication statique ne peut pas les publier.');
+console.log('  5. Les fiches et les ressources orales publiées peuvent être téléchargées depuis les catalogues Supabase publics; une publication statique ne peut pas les publier.');
 console.log('  ⚠️  Une publication statique ne fournit PAS les fonctions serveur /api/ai/* : les fournisseurs distants et la publication admin resteront désactivés.');
 console.log(hr);
 console.log('  OPTION C — Vercel CLI depuis le dossier source');

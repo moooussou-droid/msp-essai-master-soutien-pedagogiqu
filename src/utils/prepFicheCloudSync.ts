@@ -3,13 +3,16 @@ import {
   PREP_FICHE_PUBLISHER_ID, type PrepFiche, type PrepFichePage,
 } from './prepFiches';
 import { isCloudConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from './cloudConfig';
+import {
+  matchesRasterImageMime, sniffRasterImageMimeFromBase64,
+} from './rasterImageSafety';
 
 const STORAGE_BUCKET = 'msp-prep-fiches';
 const CATALOG_TABLE = 'msp_prep_fiches_catalog';
 const CATALOG_CACHE_KEY = 'msp_prep_fiches_cloud_manifest_v2';
 const LEGACY_CATALOG_CACHE_KEY = 'msp_prep_fiches_cloud_version_v1';
 const MAX_PAGE_BYTES = 45_000_000;
-const MAX_TOTAL_BYTES = 850 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 800 * 1024 * 1024;
 const MAX_PAGES = 10_000;
 const MAX_FICHES = 5_000;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/avif']);
@@ -101,9 +104,12 @@ function estimatedDataUrlBytes(dataUrl: string): { mimeType: string; base64: str
   if (!match || !match[2]) throw new Error('Une page de fiche est illisible; réimportez cette page en JPG ou PNG.');
   const mimeType = normalizeMimeType(match[1]);
   if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-    throw new Error(`Le format ${match[1]} ne peut pas être publié dans le catalogue cloud. Convertissez la page en JPG, PNG ou WebP.`);
+    throw new Error(`Le format ${match[1]} ne peut pas être publié dans le catalogue cloud. Convertissez la page en JPG, PNG, WebP, GIF, BMP ou AVIF.`);
   }
   const encoded = match[2];
+  if (sniffRasterImageMimeFromBase64(encoded) !== mimeType) {
+    throw new Error('Le contenu d’une page ne correspond pas à son type image annoncé. Réimportez une image JPG, PNG, WebP, GIF, BMP ou AVIF valide.');
+  }
   const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
   const size = Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
   if (size < 1 || size > MAX_PAGE_BYTES) {
@@ -228,6 +234,10 @@ async function fetchPageAsDataUrl(page: CloudPageDescriptor): Promise<string> {
   const blob = await response.blob();
   if (blob.size !== page.size || blob.size > MAX_PAGE_BYTES) {
     throw new Error('Une page téléchargée ne correspond pas à la taille annoncée; aucune fiche locale n’a été remplacée.');
+  }
+  const header = new Uint8Array(await blob.slice(0, Math.min(blob.size, 256)).arrayBuffer());
+  if (!matchesRasterImageMime(header, page.mimeType)) {
+    throw new Error('Une page téléchargée ne correspond pas au type raster annoncé; aucune fiche locale n’a été remplacée.');
   }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -576,7 +586,7 @@ function buildUploadTasks(fiches: PrepFiche[], snapshotId: string): { tasks: Upl
       if (typeof page?.dataUrl !== 'string') throw new Error(`Une page de « ${fiche.titre} » est manquante.`);
       const info = estimatedDataUrlBytes(page.dataUrl);
       totalBytes += info.size;
-      if (totalBytes > MAX_TOTAL_BYTES) throw new Error('Le catalogue dépasse la limite logicielle de 850 MiB. Publiez moins de fiches ou réduisez la taille de certaines pages.');
+      if (totalBytes > MAX_TOTAL_BYTES) throw new Error('Le catalogue dépasse la limite logicielle de 800 MiB. Publiez moins de fiches ou réduisez la taille de certaines pages.');
       const extension = extensionForMime(info.mimeType);
       const path = `${snapshotId}/${safeFicheId}/page-${String(index + 1).padStart(4, '0')}.${extension}`;
       pages.push({ path, w: page.w, h: page.h, mimeType: info.mimeType, size: info.size });

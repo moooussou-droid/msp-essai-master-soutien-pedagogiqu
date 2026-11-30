@@ -297,7 +297,7 @@ export default function AdminPrepFichesScreen() {
             </form>
           )}
           <p className="mt-2 text-xs text-emerald-900">
-            Connexion requise au déploiement Vercel avec API. Chaque page doit faire moins de 45 Mo; le catalogue cloud complet a une limite logicielle de 850 MiB.
+            Connexion requise au déploiement Vercel avec API. Chaque page doit faire moins de 45 Mo; le catalogue cloud complet a une limite logicielle de 800 MiB.
             Les pages de plus de 6 MiB utilisent un envoi reprenable. Le ZIP statique peut télécharger les fiches et servir de secours, mais ne peut pas publier.
           </p>
           {cloudProgress && cloudBusy && <p role="status" className="mt-2 text-sm font-medium text-emerald-900">{cloudProgress}</p>}
@@ -392,7 +392,7 @@ export default function AdminPrepFichesScreen() {
             <input
               ref={fileRef}
               type="file"
-              accept="image/*,application/pdf,.pdf"
+              accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,image/jpeg,image/png,image/webp,image/gif,image/bmp,image/avif,application/pdf,.pdf"
               multiple
               className="hidden"
               onChange={(e) => handleFiles(e.target.files)}

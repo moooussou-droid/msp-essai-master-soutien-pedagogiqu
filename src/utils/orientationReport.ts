@@ -4,6 +4,7 @@
  */
 
 import { DOMAIN_LABELS, OrientationRecommendation, SubjectPerformance, ClassOrientationRow, SchoolLevel, LEVEL_LABELS } from './orientation';
+import { sanitizePrintDocument } from './safeHtml';
 
 export interface OrientationReportData {
   studentName: string;
@@ -104,7 +105,7 @@ ${recBlocks}
 export function printOrientationReport(data: OrientationReportData): boolean {
   const win = window.open('', '_blank');
   if (!win) return false;
-  win.document.write(buildOrientationReportHtml(data));
+  win.document.write(sanitizePrintDocument(buildOrientationReportHtml(data)));
   win.document.close();
   win.focus();
   win.onload = () => { win.focus(); win.print(); };
@@ -196,7 +197,7 @@ ${data.withoutNotes > 0 ? `<p class="meta">${data.withoutNotes} élève(s) sans 
 export function printClassOrientationReport(data: ClassOrientationReportData): boolean {
   const win = window.open('', '_blank');
   if (!win) return false;
-  win.document.write(buildClassOrientationReportHtml(data));
+  win.document.write(sanitizePrintDocument(buildClassOrientationReportHtml(data)));
   win.document.close();
   win.focus();
   win.onload = () => { win.focus(); win.print(); };

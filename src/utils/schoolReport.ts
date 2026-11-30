@@ -7,6 +7,7 @@
 
 import { SchoolSummary } from './schoolStats';
 import { StudentSupportItem } from './schoolStats';
+import { sanitizePrintDocument } from './safeHtml';
 
 export interface SchoolReportClassRow {
   name: string;
@@ -137,7 +138,7 @@ ${studentsHtml ? `<h2>Élèves à accompagner (moyenne &lt; 10/20)</h2>${student
 export function printSchoolReport(data: SchoolReportData): boolean {
   const win = window.open('', '_blank');
   if (!win) return false;
-  win.document.write(buildSchoolReportHtml(data));
+  win.document.write(sanitizePrintDocument(buildSchoolReportHtml(data)));
   win.document.close();
   win.focus();
   win.onload = () => { win.focus(); win.print(); };

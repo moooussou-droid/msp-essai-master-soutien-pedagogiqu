@@ -13,6 +13,7 @@ import {
   formatQty, balanceLabel, plannedLegume, legumeSwitchLabel,
 } from './canteenCalc';
 import { MenuWeek, menuWeekTotals, menuWeekHeadcount, menuDayTotal, StockLedger } from './canteenStore';
+import { escapeHtmlText, sanitizeHtmlFragment, sanitizePrintDocument } from './safeHtml';
 
 const DAY_NAMES = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
 
@@ -52,7 +53,9 @@ function printHtml(title: string, html: string): void {
     window.print();
     return;
   }
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+  const safeTitle = escapeHtmlText(title);
+  const safeBody = sanitizeHtmlFragment(html);
+  const printable = sanitizePrintDocument(`<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title>
     <style>
       body{font-family:Arial,Helvetica,sans-serif;margin:16px;color:#111}
       h1{font-size:18px;margin:0 0 4px} h2{font-size:14px;margin:16px 0 6px}
@@ -62,7 +65,8 @@ function printHtml(title: string, html: string): void {
       th{background:#eee}
       td.n{text-align:right} .neg{color:#b00020;font-weight:bold}
       .sign{margin-top:24px;font-size:12px;line-height:2}
-    </style></head><body>${html}</body></html>`);
+    </style></head><body>${safeBody}</body></html>`);
+  w.document.write(printable);
   w.document.close();
   w.focus();
   setTimeout(() => w.print(), 300);

@@ -14,13 +14,8 @@ export default function TrialBanner({ status }: { status: TrialStatus }) {
   if (!status.active) return null;
 
   /*
-   * SEUILS D'ALERTE — resserres en v57 pour coller a l'essai de 6 h.
-   * Avec les anciens seuils (6 h / 2 h), l'alerte orange se declenchait
-   * a mi-parcours : trop tot pour etre prise au serieux.
-   * Ils sont exprimes en FRACTIONS de la duree totale, afin de rester
-   * justes si la duree de l'essai change a nouveau :
-   *   - rouge  : dernier dixieme    (0,6 h sur 6 h)
-   *   - orange : dernier trois-dixiemes (1,8 h sur 6 h)
+   * Seuils proportionnels à la durée totale : orange sous les 30 % restants
+   * (36 min sur 2 h), rouge sous les 10 % restants (12 min sur 2 h).
    */
   const hoursLeft = status.remainingMs / 3_600_000;
   const redAt = TRIAL_HOURS * 0.1;

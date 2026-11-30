@@ -12,6 +12,7 @@ import {
 import { formatFileSize } from '../utils/resourcesDB';
 import { exportOralResourcesArchive, formatOralTransferSize, importOralResourcesArchive } from '../utils/oralResourceTransfer';
 import { getAdminMemberSession, isPrincipalAdminSession } from '../utils/adminSession';
+import PublishedOralResourcesPanel from './PublishedOralResourcesPanel';
 import SchoolLockBanner from './SchoolLockBanner';
 
 const KIND_FILTERS: { id: OralResourceKind | 'tout'; label: string }[] = [
@@ -272,13 +273,16 @@ export default function OralArtsScreen() {
             </div>
           </div>
           <p className="mt-4 max-w-2xl text-sm leading-relaxed text-white/90">
-            Lisez, écoutez et préparez vos activités orales. Le principal et les membres de l’équipe peuvent ajouter des ressources texte, audio ou vidéo. Aucun média tiers n’est préinstallé; les fichiers importés restent sur cet appareil et ne se synchronisent pas automatiquement.
+            Consultez les publications de l’administration, accessibles à tous les utilisateurs et téléchargeables pour une lecture hors connexion. Les ajouts personnels et leurs médias restent locaux à cet appareil; ils ne sont pas synchronisés avec le cloud.
           </p>
         </div>
       </header>
 
       <main className="max-w-4xl mx-auto px-4 -mt-4 space-y-4">
+        <PublishedOralResourcesPanel />
         <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+          <h2 className="font-bold text-slate-900">Mes ressources personnelles</h2>
+          <p className="mb-3 mt-1 text-xs text-slate-500">Ces ajouts restent sur cet appareil. Pour les rendre accessibles à tous, un administrateur doit les publier dans la bibliothèque MSP ci-dessus.</p>
           <div className="flex flex-col gap-3 sm:flex-row">
             <label className="relative flex-1">
               <span className="sr-only">Rechercher une ressource</span>
@@ -294,7 +298,7 @@ export default function OralArtsScreen() {
               onClick={() => setShowForm(true)}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-3 text-sm font-bold text-white hover:bg-violet-800"
             >
-              <Plus className="h-4 w-4" /> Ajouter une ressource
+              <Plus className="h-4 w-4" /> Ajouter une ressource personnelle
             </button>
           </div>
           <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
@@ -565,10 +569,10 @@ function OralResourceForm({ onClose, onSave }: {
     <div className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
       <form onSubmit={submit} className="max-h-[96vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:max-h-[90vh] sm:rounded-3xl sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-3">
-          <div><p className="text-xs font-bold uppercase tracking-wide text-violet-700">Bibliothèque locale — principal et équipe</p><h2 className="text-lg font-black text-slate-900">Ajouter une ressource</h2></div>
+          <div><p className="text-xs font-bold uppercase tracking-wide text-violet-700">Ajout personnel — sur cet appareil</p><h2 className="text-lg font-black text-slate-900">Ajouter une ressource personnelle</h2></div>
           <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-full p-2 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
         </div>
-        <p className="mb-3 rounded-lg bg-violet-50 p-3 text-xs leading-relaxed text-violet-900">Ajoutez un texte, un audio, une vidéo ou plusieurs formats ensemble. Pour copier vos ressources et leurs médias vers un autre appareil, utilisez l’export ZIP puis « Importer et fusionner ».</p>
+        <p className="mb-3 rounded-lg bg-violet-50 p-3 text-xs leading-relaxed text-violet-900">Cet ajout est personnel : il est conservé uniquement sur cet appareil et n’est pas publié aux autres utilisateurs. Pour le transférer vers un autre appareil, utilisez l’export ZIP puis « Importer et fusionner ».</p>
         {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-sm font-semibold text-slate-700">Titre *<input value={draft.title} onChange={event => update('title', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 font-normal" required maxLength={120} /></label>

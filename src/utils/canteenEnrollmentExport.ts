@@ -9,6 +9,7 @@ import { makePdf } from './pdfMaker';
 import { CLASS_LEVELS, EnrollmentSurvey, EnrollmentTotals } from './canteenEnrollment';
 import { getProfile } from './userProfile';
 import { signatureFor } from './documentSignature';
+import { sanitizePrintDocument } from './safeHtml';
 
 function frDate(iso: string): string {
   if (!iso) return '—';
@@ -165,7 +166,7 @@ export function printEnrollment(survey: EnrollmentSurvey, totals: EnrollmentTota
     .map((r) => `<tr><td>${escapeHtml(r.label)}</td><td class="n">${r.boys}</td><td class="n">${r.girls}</td><td class="n b">${r.total}</td></tr>`)
     .join('');
 
-  win.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8">
+  win.document.write(sanitizePrintDocument(`<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <title>Effectifs par classe</title>
 <style>
   body{font-family:Arial,sans-serif;padding:28px;color:#111}
@@ -191,6 +192,7 @@ export function printEnrollment(survey: EnrollmentSurvey, totals: EnrollmentTota
 ${survey.note ? `<p style="font-size:12px">Observation : ${escapeHtml(survey.note)}</p>` : ''}
 <div class="sig">${escapeHtml(signatureFor('application') || '')}</div>
 <script>window.onload=function(){window.print()}<\/script>
-</body></html>`);
+</body></html>`));
   win.document.close();
+  win.onload = () => { win.focus(); win.print(); };
 }

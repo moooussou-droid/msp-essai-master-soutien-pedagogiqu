@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useSmartBack } from '../utils/useSmartBack';
 import { Award, CheckCircle2, ChevronLeft, Printer, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { verifyBulletinPayload, BulletVerifyResult } from '../utils/bulletinVerify';
+import { sanitizePrintDocument } from '../utils/safeHtml';
 
 function decodePayload(): BulletVerifyResult {
   const params = new URLSearchParams(window.location.hash.split('?')[1] || window.location.search);
@@ -26,11 +27,11 @@ export default function VerifyBulletinScreen() {
       ['Classe', data.classe], ['Moyenne', `${data.moyenne}/20`], ['Rang', data.rang],
       ['Matières validées', data.validated], ['Décision', data.decision],
     ];
-    win.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Certificat — ${esc(data.nom)}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}.sc{background:#059669;color:#fff;padding:14px;text-align:center;border-radius:8px}h1{margin:10px 0 2px;font-size:18px}table{width:100%;border-collapse:collapse;margin-top:12px}td{border-bottom:1px solid #ddd;padding:7px 4px;font-size:12.5px}td:first-child{color:#555}td:last-child{font-weight:bold;text-align:right}.ok{margin-top:12px;background:#ecfdf5;border:1px solid #a7f3d0;padding:10px;font-size:12px;color:#065f46}.foot{margin-top:16px;font-size:11px;color:#555;text-align:center}@media print{body{padding:0}}</style></head><body>` +
+    win.document.write(sanitizePrintDocument(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Certificat — ${esc(data.nom)}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}.sc{background:#059669;color:#fff;padding:14px;text-align:center;border-radius:8px}h1{margin:10px 0 2px;font-size:18px}table{width:100%;border-collapse:collapse;margin-top:12px}td{border-bottom:1px solid #ddd;padding:7px 4px;font-size:12.5px}td:first-child{color:#555}td:last-child{font-weight:bold;text-align:right}.ok{margin-top:12px;background:#ecfdf5;border:1px solid #a7f3d0;padding:10px;font-size:12px;color:#065f46}.foot{margin-top:16px;font-size:11px;color:#555;text-align:center}@media print{body{padding:0}}</style></head><body>` +
       `<div class="sc"><p style="margin:0;font-size:11px">CERTIFICAT D'AUTHENTICITÉ</p><h1>Bulletin scolaire officiel</h1><p style="margin:0;font-size:11px">EducMaster MEMP Bénin — Master Soutien Pédagogique</p></div>` +
       `<table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` +
       `<div class="ok">${result.status === 'valid' ? '✅ Intégrité vérifiée : les informations n’ont pas été modifiées.' : result.status === 'tampered' ? '⚠️ Données altérées : le contenu ne correspond plus au sceau d’origine.' : 'ℹ️ Certificat non signé (ancien format).'}</div>` +
-      `<p class="foot">Imprimé le ${new Date().toLocaleDateString('fr-FR')} — Master Soutien Pédagogique</p></body></html>`);
+      `<p class="foot">Imprimé le ${new Date().toLocaleDateString('fr-FR')} — Master Soutien Pédagogique</p></body></html>`));
     win.document.close();
     win.focus();
     win.onload = () => { win.focus(); win.print(); };

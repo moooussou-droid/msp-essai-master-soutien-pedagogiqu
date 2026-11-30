@@ -21,9 +21,8 @@ import {
   REFERENCE_FILE_MAX_BYTES,
 } from '../utils/aiLessonGenerator';
 import AIOnlineAccessPanel from './AIOnlineAccessPanel';
-import type { AIGatewaySession, AIProviderAvailability, OnlineAIProvider } from '../utils/aiGateway';
+import type { AIGatewaySession, AIProviderAvailability } from '../utils/aiGateway';
 
-const LESSON_EXCLUDED_PROVIDERS: readonly OnlineAIProvider[] = ['mistral'];
 const FICHES_KEY = 'msp_fiches_pedagogiques';
 
 function today() {
@@ -33,7 +32,7 @@ function today() {
 const PROVIDER_LABELS: Record<AIProvider, string> = {
   local: 'Moteur intégré à canevas', local_llm: 'Qwen3 local sur l’appareil', gemini: 'Google Gemini', openai: 'OpenAI / ChatGPT',
   anthropic: 'Anthropic Claude', copilot: 'Microsoft Copilot / Azure OpenAI',
-  mistral: 'Mistral (non disponible pour les fiches)', deepseek: 'DeepSeek', perplexity: 'Perplexity',
+  deepseek: 'DeepSeek', perplexity: 'Perplexity',
 };
 
 
@@ -287,7 +286,7 @@ export default function AILessonGeneratorScreen() {
 
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1">
           <p className="text-amber-900 text-sm font-semibold">Trois modes distincts : canevas hors ligne, LLM sur appareil, ou fournisseur en ligne</p>
-          <p className="text-amber-800 text-xs leading-relaxed">Le PDF, le DOCX ou l’image et l’OCR sont traités localement. Le moteur à canevas reste disponible sans téléchargement; Qwen3 peut aussi analyser le texte sur cet appareil après un téléchargement initial prévu sous 1 Go selon les variantes quantifiées relevées. En mode Qwen, la fiche et les prompts ne sont pas envoyés au cloud; la génération fonctionne hors ligne une fois le modèle en cache. Le petit modèle peut être plus lent ou moins fiable que les meilleurs modèles en ligne. Mistral n’est pas proposé pour générer des fiches dans ce module. Un fournisseur distant est séparé : aucun envoi n’a lieu avant une confirmation dédiée à cette fiche. N’incluez pas de données personnelles d’élève. Les clés des fournisseurs restent côté serveur.</p>
+          <p className="text-amber-800 text-xs leading-relaxed">Le PDF, le DOCX ou l’image et l’OCR sont traités localement. Le moteur à canevas reste disponible sans téléchargement; Qwen3 peut aussi analyser le texte sur cet appareil après un téléchargement initial prévu sous 1 Go selon les variantes quantifiées relevées. En mode Qwen, la fiche et les prompts ne sont pas envoyés au cloud; la génération fonctionne hors ligne une fois le modèle en cache. Le petit modèle peut être plus lent ou moins fiable que les meilleurs modèles en ligne. Un fournisseur distant est séparé : aucun envoi n’a lieu avant une confirmation dédiée à cette fiche. N’incluez pas de données personnelles d’élève. Les clés des fournisseurs restent côté serveur.</p>
         </div>
 
         <AIOnlineAccessPanel
@@ -295,7 +294,6 @@ export default function AILessonGeneratorScreen() {
           onSettingsChange={updateSettings}
           onProvidersChange={setGatewayProviders}
           onSessionChange={setGatewaySession}
-          excludedProviders={LESSON_EXCLUDED_PROVIDERS}
         />
 
         <div className="bg-white rounded-xl shadow p-4 space-y-3">

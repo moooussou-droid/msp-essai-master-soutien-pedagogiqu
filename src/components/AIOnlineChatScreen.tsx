@@ -15,7 +15,7 @@ interface ChatMessage {
 
 const LABELS: Record<string, string> = {
   local: 'Moteur pédagogique à canevas', local_llm: 'Qwen3 local',
-  openai: 'OpenAI / ChatGPT', anthropic: 'Anthropic / Claude', mistral: 'Mistral AI',
+  openai: 'OpenAI / ChatGPT', anthropic: 'Anthropic / Claude',
   perplexity: 'Perplexity', gemini: 'Google Gemini', deepseek: 'DeepSeek', copilot: 'Azure OpenAI',
 };
 

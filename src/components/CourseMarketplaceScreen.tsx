@@ -223,7 +223,6 @@ function CourseViewer({ course, onClose }: { course: CourseOffer; onClose: () =>
                       <option value="local">Assistant intégré hors ligne</option>
                       <option value="openai">OpenAI / ChatGPT</option>
                       <option value="anthropic">Anthropic / Claude</option>
-                      <option value="mistral">Mistral AI</option>
                       <option value="perplexity">Perplexity</option>
                       <option value="gemini">Google Gemini</option>
                       <option value="deepseek">DeepSeek</option>

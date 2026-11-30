@@ -3,9 +3,8 @@
  *
  * Chaque école a son propre espace, avec TOUTES ses classes.
  *
- * Abonnements annuels d'établissement :
- *  - Maternelle → CM2 ........ 6000 FCFA/an (code commençant par « 6 »)
- *  - Maternelle → Terminale .. 10000 FCFA/an (code commençant par « 7 »)
+ * Les codes historiques à six chiffres sont autorisés uniquement si le registre
+ * en ligne confirme le bénéficiaire, la formule École et l'échéance.
  *
  * Sans formule École, l'écran présente les offres et permet de SAISIR le
  * code École reçu après paiement (aucun utilisateur existant ne perd ses
@@ -24,9 +23,11 @@ import {
 } from 'lucide-react';
 import { ClassData, SecondarySerie, getAllClasses, saveClass } from '../utils/database';
 import { PLANS, SubscriptionPlan } from '../utils/subscription';
-import {
-  cleanSimpleCode, formatDateFr, formatSimpleCode, isAccessCode, planOfCode,
-} from '../utils/simpleCode';
+import { formatDateFr } from '../utils/simpleCode';
+import { isLegacyActivationCode, verifySignedLicense } from '../utils/license';
+import { activateLegacyCode, legacyActivationErrorMessage } from '../utils/legacyActivation';
+import { isSixDigitLegacyLicenseCode } from '../utils/legacyLicense';
+import { verifyLicenseOnline } from '../utils/licenseServer';
 import { codeStatus } from '../utils/credentialsVault';
 import {
   getActivationChrono, getProfile, saveActivation, schoolPlan,
@@ -96,6 +97,7 @@ export default function SchoolSpaceScreen() {
   const [actName, setActName] = useState(() => getProfile().teacherName || getActivationChrono().name || '');
   const [actCode, setActCode] = useState('');
   const [actError, setActError] = useState('');
+  const [actChecking, setActChecking] = useState(false);
 
   /* --- formulaire école --- */
   const maxKind: SchoolKind = currentSchoolPlan ? kindForPlan(currentSchoolPlan) : 'primaire';
@@ -147,44 +149,78 @@ export default function SchoolSpaceScreen() {
 
   /* ---------------- activation ---------------- */
 
-  const detected = useMemo(() => {
-    const c = cleanSimpleCode(actCode);
-    return c.length === 6 && isAccessCode(c) ? planOfCode(c) : null;
-  }, [actCode]);
-
-  function activateSchoolCode(e: FormEvent) {
+  async function activateSchoolCode(e: FormEvent) {
     e.preventDefault();
     setActError('');
     if (!actName.trim()) {
       setActError('Indiquez le nom du directeur / de la directrice (ou du responsable) : il est enregistré avec le code École.');
       return;
     }
-    const raw = cleanSimpleCode(actCode);
-    if (!isAccessCode(raw)) {
-      setActError('Code incorrect : vérifiez les 6 chiffres reçus de l’administrateur.');
+    if (!actCode.trim()) {
+      setActError('Saisissez le code à six chiffres ou collez le code signé MSP1 reçu après paiement.');
       return;
     }
-    const plan = planOfCode(raw);
-    if (plan !== 'ecole-primaire' && plan !== 'ecole-complete') {
-      setActError(
-        `Ce code correspond à la formule « ${PLANS[plan].name} » (${PLANS[plan].price} FCFA/an), pas à un abonnement École. ` +
-        'Les codes École commencent par « 6 » (6000 F, Maternelle → CM2) ou « 7 » (10000 F, Maternelle → Terminale).',
-      );
-      return;
+
+    setActChecking(true);
+    try {
+      if (isSixDigitLegacyLicenseCode(actCode)) {
+        const outcome = await activateLegacyCode(actName.trim(), actCode, SCHOOL_OFFERS);
+        if (outcome.status !== 'activated') {
+          setActError(legacyActivationErrorMessage(outcome));
+          return;
+        }
+        const plan = outcome.plan as SchoolPlanId;
+        setActCode('');
+        setMessage(`✅ Abonnement « ${PLANS[plan].name} » activé jusqu’au ${formatDateFr(outcome.expiresAt)}. Créez maintenant l’espace de votre école.`);
+        setTab('creer');
+        refresh();
+        return;
+      }
+
+      const license = await verifySignedLicense(actName.trim(), actCode);
+      if (!license) {
+        setActError(isLegacyActivationCode(actCode)
+          ? 'Ce code appartient à l’ancien format et doit être remplacé par un code signé MSP1.'
+          : 'Code signé invalide, expiré ou associé à un autre nom. Vérifiez le code et le nom saisi.');
+        return;
+      }
+      const plan = license.plan;
+      if (plan !== 'ecole-primaire' && plan !== 'ecole-complete') {
+        setActError(
+          `Ce code correspond à la formule « ${PLANS[plan].name} » (${PLANS[plan].price} FCFA/an), pas à un abonnement École. ` +
+          'Demandez un code signé pour l’une des formules École.',
+        );
+        return;
+      }
+      const status = codeStatus(license.code);
+      if (!status.valid) {
+        setActError('Ce code a été retiré ou supprimé par le Super Administrateur. Contactez un administrateur.');
+        return;
+      }
+      const onlineStatus = await verifyLicenseOnline(license.code);
+      if (onlineStatus === 'revoked' || onlineStatus === 'not_found') {
+        setActError(onlineStatus === 'revoked'
+          ? 'Ce code a été révoqué. Contactez l’équipe d’activation.'
+          : 'Ce code n’apparaît pas dans le registre sécurisé. Contactez l’équipe d’activation.');
+        return;
+      }
+      // Remplace la formule courante par la formule École sans supprimer les
+      // classes, élèves ou notes déjà saisis sur cet appareil.
+      saveActivation(actName.trim(), license.code, plan);
+      setActCode('');
+      setMessage(`✅ Abonnement « ${PLANS[plan].name} » activé pour 1 an. Créez maintenant l’espace de votre école.`);
+      setTab('creer');
+      refresh();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      setActError(reason === 'LICENSE_PUBLIC_KEY_NOT_CONFIGURED'
+        ? 'La vérification des codes signés n’est pas configurée dans cette version. Mettez l’application à jour.'
+        : reason === 'WEBCRYPTO_UNAVAILABLE'
+          ? 'Ce navigateur ne prend pas en charge la vérification sécurisée. Mettez-le à jour puis réessayez.'
+          : 'Impossible de vérifier le code pour le moment. Réessayez.');
+    } finally {
+      setActChecking(false);
     }
-    const formatted = formatSimpleCode(raw);
-    const status = codeStatus(formatted);
-    if (!status.valid) {
-      setActError('Ce code a été retiré ou supprimé par le Super Administrateur. Contactez un administrateur.');
-      return;
-    }
-    // Remplace la formule courante par la formule École (les classes,
-    // élèves et notes déjà saisis sur l'appareil sont conservés).
-    saveActivation(actName.trim(), formatted);
-    setActCode('');
-    setMessage(`✅ Abonnement « ${PLANS[plan].name} » activé pour 1 an. Créez maintenant l’espace de votre école.`);
-    setTab('creer');
-    refresh();
   }
 
   function requestSchoolPlan(planId: SchoolPlanId) {
@@ -197,7 +233,7 @@ export default function SchoolSpaceScreen() {
       `\n\nÉcole : ${school}\nDirecteur/Directrice : ${actName || form.directorName || '...'}\n` +
       `Commune / Circonscription : ${form.commune || '...'} / ${form.circonscription || '...'}\n\n` +
       `Formule actuelle : ${PLANS[chrono.plan].name} (${PLANS[chrono.plan].price} FCFA/an)\n\n` +
-      `Merci de me communiquer la procédure de paiement (${p.price} FCFA/an) et le code École à 6 chiffres.`,
+      `Merci de me communiquer la procédure de paiement (${p.price} FCFA/an) et le code École signé MSP1.`,
     );
   }
 
@@ -403,9 +439,7 @@ export default function SchoolSpaceScreen() {
     <form onSubmit={activateSchoolCode} className="bg-white rounded-2xl shadow-sm ring-1 ring-emerald-200 p-5" data-testid="form-code-ecole">
       <h3 className="flex items-center gap-2 font-black text-gray-900"><KeyRound className="w-5 h-5 text-emerald-700" /> J’ai reçu mon code École</h3>
       <p className="mt-1 text-sm text-gray-600">
-        Saisissez le code à 6 chiffres transmis après paiement : « 6… » = 6000 F (Maternelle → CM2),
-        « 7… » = 10000 F (Maternelle → Terminale). Valable 1 an, sans connexion.
-        Vos classes, élèves et notes déjà saisis sont conservés.
+        Saisissez le code historique à six chiffres ou collez le code signé MSP1. Pour un ancien code, la formule École et l’échéance sont vérifiées en ligne une seule fois; l’accès est ensuite conservé hors connexion. Vos classes, élèves et notes ne sont pas effacés.
       </p>
       <label className="mt-4 block text-sm font-medium text-gray-700">Nom du directeur / de la directrice (ou responsable) *</label>
       <input
@@ -415,24 +449,21 @@ export default function SchoolSpaceScreen() {
         className="mt-1 w-full rounded-xl border border-gray-300 p-3"
         data-testid="champ-nom-code-ecole"
       />
-      <label className="mt-3 block text-sm font-medium text-gray-700">Code École (6 chiffres) *</label>
-      <input
-        value={actCode ? formatSimpleCode(actCode) : ''}
-        onChange={e => { setActCode(cleanSimpleCode(e.target.value).slice(0, 6)); setActError(''); }}
-        placeholder="Ex : 612 345"
-        inputMode="numeric"
-        maxLength={7}
-        className="mt-1 w-full rounded-xl border border-gray-300 p-3 text-center font-mono text-lg tracking-widest"
+      <label className="mt-3 block text-sm font-medium text-gray-700">Code École à six chiffres ou code signé MSP1 *</label>
+      <textarea
+        value={actCode}
+        onChange={e => { setActCode(e.target.value.slice(0, 1024)); setActError(''); }}
+        placeholder="Saisissez les 6 chiffres ou collez le code MSP1"
+        maxLength={1024}
+        rows={3}
+        spellCheck={false}
+        autoCapitalize="off"
+        className="mt-1 w-full resize-y rounded-xl border border-gray-300 p-3 font-mono text-xs"
         data-testid="champ-code-ecole"
       />
-      {detected && (
-        <p className={`mt-2 rounded-lg px-2 py-1 text-xs font-bold ${detected === 'ecole-primaire' || detected === 'ecole-complete' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`} data-testid="formule-ecole-detectee">
-          ✓ Formule détectée : {PLANS[detected].label}
-        </p>
-      )}
       {actError && <p className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{actError}</p>}
-      <button type="submit" className="mt-4 w-full rounded-xl bg-emerald-600 py-3.5 font-black text-white" data-testid="btn-activer-code-ecole">
-        Activer mon abonnement École
+      <button type="submit" disabled={actChecking} className="mt-4 w-full rounded-xl bg-emerald-600 py-3.5 font-black text-white disabled:opacity-60" data-testid="btn-activer-code-ecole">
+        {actChecking ? 'Vérification du code…' : 'Activer mon abonnement École'}
       </button>
       <p className="mt-2 text-[11px] text-gray-500">
         Formule actuelle sur cet appareil : <strong>{chrono.active ? PLANS[chrono.plan].label : 'essai gratuit / aucune'}</strong>.

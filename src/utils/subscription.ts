@@ -15,10 +15,9 @@
  *    ESPACE ÉCOLE complet, de la Maternelle à la Terminale
  *    (collège et lycée, séries A1/A2/B/C/D inclus).
  *
- * Le plan est porté PAR LE CODE : codes Essentiel en 9, Complet en 1,
- * Pro en 2, École Primaire en 6, École Complète en 7 (toujours 6 chiffres
- * + Luhn, validés hors-ligne). L'application lit la formule directement
- * dans le code, sans serveur.
+ * Le plan est porté par le jeton MSP1 : son nom, sa formule et son échéance
+ * sont signés côté serveur. L'application vérifie la signature Ed25519 avec
+ * une clé publique intégrée et peut donc valider un code hors ligne.
  *
  * ⚠️ AUCUN DROIT N'EST RETIRÉ AUX CODES DÉJÀ REMIS : un code « Complet »
  * conserve exactement le périmètre qu'il avait avant la v53. Les 4 modules

@@ -31,14 +31,14 @@ function saveEnv(names) {
 }
 
 test('fournisseurs présents dans le catalogue sans divulguer de clés', () => {
-  const env = ['OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_MODELS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_MODELS', 'MISTRAL_API_KEY', 'MISTRAL_MODEL', 'MISTRAL_MODELS', 'PERPLEXITY_API_KEY', 'PERPLEXITY_MODEL', 'PERPLEXITY_MODELS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_MODELS', 'DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL', 'DEEPSEEK_MODELS'];
+  const env = ['OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_MODELS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_MODELS', 'PERPLEXITY_API_KEY', 'PERPLEXITY_MODEL', 'PERPLEXITY_MODELS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_MODELS', 'DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL', 'DEEPSEEK_MODELS', 'AZURE_OPENAI_ENDPOINT', 'AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_DEPLOYMENT', 'AZURE_OPENAI_DEPLOYMENTS'];
   const restore = saveEnv(env);
   try {
     for (const name of env) delete process.env[name];
     const catalogue = getAIProviderCatalogue();
     const ids = catalogue.map(provider => provider.id);
-    for (const id of ['openai', 'anthropic', 'mistral', 'perplexity', 'gemini', 'deepseek']) assert.ok(ids.includes(id), `provider ${id}`);
-    assert.ok(catalogue.filter(provider => ['openai', 'anthropic', 'mistral', 'perplexity', 'gemini', 'deepseek'].includes(provider.id)).every(provider => !provider.configured && provider.models.length === 0), 'aucun secret ou modèle par défaut sans configuration administrateur');
+    assert.deepEqual(ids.slice().sort(), ['openai', 'anthropic', 'perplexity', 'gemini', 'deepseek', 'copilot'].sort());
+    assert.ok(catalogue.every(provider => !provider.configured && provider.models.length === 0), 'aucun secret ou modèle par défaut sans configuration administrateur');
     process.env.OPENAI_API_KEY = 'server-secret-test';
     process.env.OPENAI_MODELS = 'allowed-model-1,allowed-model-2';
     const res = responseMock();
@@ -91,8 +91,8 @@ test('session absente répond de façon non authentifiée sans exposer de donné
   assert.deepEqual(res.json(), { authenticated: false, session: null });
 });
 
-test('les six adaptateurs envoient au fournisseur uniquement après consentement et session valides', async () => {
-  const providers = ['openai', 'anthropic', 'mistral', 'perplexity', 'gemini', 'deepseek'];
+test('les cinq adaptateurs envoient au fournisseur uniquement après consentement et session valides', async () => {
+  const providers = ['openai', 'anthropic', 'perplexity', 'gemini', 'deepseek'];
   const env = [
     'SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'MSP_AI_SESSION_SECRET', 'NODE_ENV',
     ...providers.flatMap(id => [`${id.toUpperCase()}_API_KEY`, `${id.toUpperCase()}_MODEL`, `${id.toUpperCase()}_MODELS`]),
@@ -155,7 +155,6 @@ test('les six adaptateurs envoient au fournisseur uniquement après consentement
     const expectedUrl = {
       openai: 'https://api.openai.com/v1/chat/completions',
       anthropic: 'https://api.anthropic.com/v1/messages',
-      mistral: 'https://api.mistral.ai/v1/chat/completions',
       perplexity: 'https://api.perplexity.ai/chat/completions',
       gemini: `https://generativelanguage.googleapis.com/v1beta/models/${modelFor.gemini}:generateContent`,
       deepseek: 'https://api.deepseek.com/chat/completions',

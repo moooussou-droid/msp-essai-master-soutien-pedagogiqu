@@ -192,17 +192,17 @@ test('seul le rôle principal peut obtenir des dépôts signés et publier le ma
         }],
       };
     };
-    const maxCatalogBytes = 850 * 1024 * 1024;
+    const maxCatalogBytes = 800 * 1024 * 1024;
     const atLimit = responseMock();
     await handlePrepFicheSync(request(principalCookie, {
-      action: 'publish', manifest: createSizedManifest('snapshot_at_850mib', maxCatalogBytes),
+      action: 'publish', manifest: createSizedManifest('snapshot_at_800mib', maxCatalogBytes),
     }), atLimit);
-    assert.equal(atLimit.statusCode, 200, 'un catalogue de 850 MiB est accepté');
+    assert.equal(atLimit.statusCode, 200, 'un catalogue de 800 MiB est accepté');
 
     const callsBeforeOverLimit = catalogCalls.length;
     const overLimit = responseMock();
     await handlePrepFicheSync(request(principalCookie, {
-      action: 'publish', manifest: createSizedManifest('snapshot_over_850mib', maxCatalogBytes + 1),
+      action: 'publish', manifest: createSizedManifest('snapshot_over_800mib', maxCatalogBytes + 1),
     }), overLimit);
     assert.equal(overLimit.statusCode, 413);
     assert.equal(overLimit.json().error, 'PREP_FICHES_TOO_LARGE');
@@ -216,17 +216,17 @@ test('seul le rôle principal peut obtenir des dépôts signés et publier le ma
 test('le remplacement cloud est atomique et ne touche ni aux fiches locales ni aux brouillons', async () => {
   const tempDir = mkdtempSync(join(process.cwd(), '.tmp-prep-fiche-idb-'));
   try {
-    const outputPath = join(tempDir, 'prepFiches.cjs');
-    const built = await build({
-      entryPoints: ['src/utils/prepFiches.ts'],
+    writeFileSync(join(tempDir, 'package.json'), '{"type":"commonjs"}');
+    const outputPath = join(tempDir, 'prepFiches.js');
+    await build({
+      entryPoints: ['src/utils/prepFiches.ts', 'src/utils/rasterImageSafety.ts'],
+      outbase: 'src/utils',
+      outdir: tempDir,
       bundle: false,
       platform: 'node',
       format: 'cjs',
-      outfile: outputPath,
       target: 'node20',
-      write: false,
     });
-    writeFileSync(outputPath, built.outputFiles[0].contents);
     const requireFromBundle = createRequire(outputPath);
     const prepFiches = requireFromBundle(outputPath);
     const base = {
@@ -291,7 +291,7 @@ test('le catalogue cloud se synchronise sans pages; une fiche sélectionnée se 
 
     writeFileSync(join(tempDir, 'package.json'), '{"type":"commonjs"}');
     await build({
-      entryPoints: ['src/utils/prepFicheCloudSync.ts', 'src/utils/prepFiches.ts', 'src/utils/cloudConfig.ts'],
+      entryPoints: ['src/utils/prepFicheCloudSync.ts', 'src/utils/prepFiches.ts', 'src/utils/cloudConfig.ts', 'src/utils/rasterImageSafety.ts'],
       outbase: 'src/utils',
       outdir: tempDir,
       bundle: false,
@@ -302,10 +302,10 @@ test('le catalogue cloud se synchronise sans pages; une fiche sélectionnée se 
     const requireFromBundle = createRequire(join(tempDir, 'prepFicheCloudSync.js'));
     const cloudSync = requireFromBundle('./prepFicheCloudSync.js');
     const prepFiches = requireFromBundle('./prepFiches.js');
-    assert.equal(cloudSync.PREP_FICHE_CLOUD_LIMITS.totalBytes, 850 * 1024 * 1024, 'le client applique la même limite logicielle de 850 MiB que le serveur');
+    assert.equal(cloudSync.PREP_FICHE_CLOUD_LIMITS.totalBytes, 800 * 1024 * 1024, 'le client applique la même limite logicielle de 800 MiB que le serveur');
 
-    const bytesV1 = Buffer.from([1, 2, 3, 4]);
-    const bytesV2 = Buffer.from([5, 6, 7, 8]);
+    const bytesV1 = Buffer.from([0xff, 0xd8, 0xff, 4]);
+    const bytesV2 = Buffer.from([0xff, 0xd8, 0xff, 8]);
     let activeBytes = bytesV1;
     let storageDownloads = 0;
     let catalogRow = null;
@@ -365,7 +365,19 @@ test('le catalogue cloud se synchronise sans pages; une fiche sélectionnée se 
     cached = await prepFiches.getPublishedPrepFiches();
     assert.equal(cached.filter((fiche) => fiche.id === 'remote-1').length, 1);
     assert.equal(cached.find((fiche) => fiche.id === 'remote-1').titre, 'Version 2');
-    assert.match(cached.find((fiche) => fiche.id === 'remote-1').pages[0].dataUrl, /BQYHCA==$/);
+    assert.match(cached.find((fiche) => fiche.id === 'remote-1').pages[0].dataUrl, /\/9j\/CA==$/);
+
+    activeBytes = Buffer.from('<svg');
+    catalogRow = { version: 'snapshot_badbad', manifest: makeManifest('snapshot_badbad', 'Version 3') };
+    await cloudSync.syncPublishedPrepFicheCatalogFromCloud();
+    const downloadsBeforeBadPage = storageDownloads;
+    await assert.rejects(
+      cloudSync.downloadPublishedPrepFicheFromCloud('remote-1'),
+      /type raster annoncé/i,
+    );
+    assert.equal(storageDownloads, downloadsBeforeBadPage + 1);
+    cached = await prepFiches.getPublishedPrepFiches();
+    assert.equal(cached.find((fiche) => fiche.id === 'remote-1').titre, 'Version 2', 'une page cloud dont la signature ne correspond pas ne remplace pas la fiche locale');
   } finally {
     for (const name of globalNames) {
       if (originals[name] === undefined) delete globalThis[name];

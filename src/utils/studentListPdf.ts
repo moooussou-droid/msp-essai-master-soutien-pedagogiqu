@@ -30,7 +30,7 @@ export interface StudentPdfExtraction {
 }
 
 interface HeaderColumn {
-  field: 'matricule' | 'nom' | 'prenoms' | 'sexe' | 'fullName';
+  field: 'order' | 'matricule' | 'nom' | 'prenoms' | 'sexe' | 'fullName';
   x: number;
 }
 
@@ -46,6 +46,9 @@ function cleanText(value: string): string {
 function fieldForHeader(value: string): HeaderColumn['field'] | null {
   const normalized = fold(value);
   if (!normalized) return null;
+  // La colonne de rang ne doit jamais glisser dans le matricule adjacent.
+  if (/^(?:n|no|num|numero|rang|ordre|order)(?: (?:d|de) ordre)?$/.test(normalized)
+    || /^n (?:d|de) ordre$/.test(normalized)) return 'order';
   if (/(prenom|first name)/.test(normalized)) {
     return /\bnom\b/.test(normalized) && /\bprenom/.test(normalized) ? 'fullName' : 'prenoms';
   }
@@ -138,10 +141,11 @@ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' | 
   const parts = raw.split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
   let matricule = '';
+  // Une liste sans en-tête peut encore avoir un rang en première colonne;
+  // l’enlever AVANT de tester le matricule afin de ne pas le perdre.
+  if (/^(?:\(\d{1,3}\)|\d{1,3}[.)-]?)$/.test(parts[0] || '')) parts.shift();
   // Retire un numéro de matricule seulement s'il est long ou si le tableau le présente explicitement.
-  if (/^\d{5,}$/.test(parts[0])) matricule = parts.shift() || '';
-  // Les numéros de rang 1, 01, 1. sont ignorés, jamais pris pour un matricule.
-  if (/^\d{1,3}[.)-]?$/.test(parts[0] || '')) parts.shift();
+  if (/^\d{5,}$/.test(parts[0] || '')) matricule = parts.shift() || '';
   const tail = fold(parts[parts.length - 1] || '');
   let sexe: StudentListDraft['sexe'] = '';
   if (/^(f|feminin|fille)$/.test(tail)) { sexe = 'F'; parts.pop(); }

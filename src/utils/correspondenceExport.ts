@@ -33,9 +33,21 @@ const MIME_BY_TYPE: Record<string, string> = {
   'image/png': 'image/png',
   'image/jpeg': 'image/jpeg',
   'image/jpg': 'image/jpeg',
-  'image/gif': 'image/gif',
-  'image/svg+xml': 'image/svg+xml',
 };
+const MAX_LOGO_DATA_URL_CHARS = 3_000_000;
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+
+function hasRasterSignature(bytes: Uint8Array, mime: string): boolean {
+  if (mime === 'image/png') {
+    return bytes.length >= 8
+      && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+      && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  }
+  if (mime === 'image/jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  return false;
+}
 
 export async function exportCorrespondanceDocx(doc: CorrespondenceDoc, filename?: string): Promise<void> {
   const zip = new JSZip();
@@ -45,18 +57,20 @@ export async function exportCorrespondanceDocx(doc: CorrespondenceDoc, filename?
   let imgExt = 'png';
   let imgMime = 'image/png';
   let imgBytes: Uint8Array | null = null;
-  if (doc.logoDataUrl && doc.logoDataUrl.startsWith('data:')) {
+  if (doc.logoDataUrl && doc.logoDataUrl.length <= MAX_LOGO_DATA_URL_CHARS) {
     try {
-      const match = doc.logoDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      const match = doc.logoDataUrl.match(/^data:(image\/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/]*={0,2})$/i);
       if (match) {
-        const mime = MIME_BY_TYPE[match[1].toLowerCase()] || 'image/png';
-        imgMime = mime;
-        imgExt = mime.includes('jpeg') ? 'jpeg' : mime.includes('gif') ? 'gif' : mime.includes('svg') ? 'svg' : 'png';
-        const b64 = match[2].replace(/\s/g, '');
-        imgBytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-        hasImage = imgBytes.length > 0;
+        const mime = MIME_BY_TYPE[match[1].toLowerCase()];
+        const decoded = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
+        if (decoded.length > 0 && decoded.length <= MAX_LOGO_BYTES && hasRasterSignature(decoded, mime)) {
+          imgMime = mime;
+          imgExt = mime === 'image/jpeg' ? 'jpeg' : 'png';
+          imgBytes = decoded;
+          hasImage = true;
+        }
       }
-    } catch { /* logo illisible : on continue en texte */ }
+    } catch { /* logo illisible ou actif : on continue en texte */ }
   }
 
   // --- Content types ---

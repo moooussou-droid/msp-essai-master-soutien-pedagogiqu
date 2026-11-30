@@ -25,6 +25,7 @@ import {
   Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, AlignJustify,
   List, ListOrdered, Undo2, Redo2, Table2, Eraser, Type,
 } from 'lucide-react';
+import { escapeHtmlText, sanitizeHtmlFragment } from '../utils/safeHtml';
 
 interface Props {
   value: string;
@@ -55,11 +56,37 @@ export default function RichTextEditor({ value, onChange, minHeight = 260, testI
    */
   useEffect(() => {
     const el = ref.current;
-    if (el && value !== el.innerHTML) el.innerHTML = value || '';
+    if (!el) return;
+    const safe = sanitizeHtmlFragment(value || '');
+    if (safe !== el.innerHTML) el.innerHTML = safe;
   }, [value]);
 
   function emit() {
-    if (ref.current) onChange(ref.current.innerHTML);
+    const el = ref.current;
+    if (!el) return;
+    const safe = sanitizeHtmlFragment(el.innerHTML);
+    if (safe !== el.innerHTML) el.innerHTML = safe;
+    onChange(safe);
+  }
+
+  function insertSafePaste(event: React.ClipboardEvent<HTMLDivElement> | React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const transfer = 'clipboardData' in event ? event.clipboardData : event.dataTransfer;
+    const html = transfer.getData('text/html');
+    if (html) {
+      const safe = sanitizeHtmlFragment(html);
+      if (safe) document.execCommand('insertHTML', false, safe);
+      emit();
+      return;
+    }
+    const text = transfer.getData('text/plain');
+    if (text) {
+      // Insert plain text as text, never interpret pasted angle brackets as markup.
+      if (!document.execCommand('insertText', false, text)) {
+        document.execCommand('insertHTML', false, escapeHtmlText(text).replace(/\\r?\\n/g, '<br>'));
+      }
+      emit();
+    }
   }
 
   /**
@@ -224,6 +251,8 @@ export default function RichTextEditor({ value, onChange, minHeight = 260, testI
         suppressContentEditableWarning
         onInput={emit}
         onBlur={emit}
+        onPaste={insertSafePaste}
+        onDrop={insertSafePaste}
         onKeyUp={() => { rememberSelection(); refreshActive(); }}
         onMouseUp={() => { rememberSelection(); refreshActive(); }}
         className="p-4 text-sm leading-relaxed focus:outline-none overflow-auto"

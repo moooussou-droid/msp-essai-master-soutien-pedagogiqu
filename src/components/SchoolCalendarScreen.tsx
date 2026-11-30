@@ -5,6 +5,7 @@ import { Bell, CalendarDays, ChevronLeft, Download, FileText, Plus, Trash2, Uplo
 import ResourceFiles from './ResourceFiles';
 import { addResource, generateResourceId } from '../utils/resourcesDB';
 import { importCalendarFromCsv, importCalendarFromDocument, importCalendarFromExcel, isStructuredCalendarFile } from '../utils/calendarImporter';
+import { buildCalendarCsv, renderCalendarPrintDocument } from '../utils/calendarExport';
 
 type EventType = 'ferie' | 'examen' | 'conseil' | 'rentree' | 'conge' | 'pedagogique';
 
@@ -267,8 +268,7 @@ export default function SchoolCalendarScreen() {
   }
 
   function exportCSV() {
-    const rows = [['Date', 'Type', 'Titre', 'Note'], ...sorted.map(e => [e.date, TYPE_LABEL[e.type], e.title, e.note || ''])];
-    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
+    const csv = buildCalendarCsv(sorted, TYPE_LABEL);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -279,12 +279,21 @@ export default function SchoolCalendarScreen() {
   }
 
   function exportPDF() {
-    const html = `<!doctype html><html><head><title>Calendrier académique</title><style>body{font-family:Arial;padding:24px}h1{color:#047857}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ddd;padding:8px;font-size:12px}th{background:#d1fae5}</style></head><body><h1>Calendrier académique béninois</h1><table><thead><tr><th>Date</th><th>Type</th><th>Titre</th><th>Note</th></tr></thead><tbody>${sorted.map(e => `<tr><td>${e.date}</td><td>${TYPE_LABEL[e.type]}</td><td>${e.title}</td><td>${e.note || ''}</td></tr>`).join('')}</tbody></table><script>window.print()</script></body></html>`;
     const win = window.open('', '_blank');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
+    if (!win) {
+      alert('Le navigateur a bloqué la fenêtre d’impression. Autorisez les fenêtres contextuelles puis réessayez.');
+      return;
     }
+
+    // Le document est assemblé avec des nœuds texte : les titres, notes et
+    // dates importés ne peuvent pas devenir du HTML ou du script exécutable.
+    win.opener = null;
+    renderCalendarPrintDocument(win.document, sorted, TYPE_LABEL);
+    window.setTimeout(() => {
+      if (win.closed) return;
+      win.focus();
+      win.print();
+    }, 250);
   }
 
   return (

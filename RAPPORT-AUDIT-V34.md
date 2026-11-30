@@ -73,17 +73,11 @@ comme une application native, avec fonctionnement **hors connexion** :
 **Partager**, puis **« Sur l'écran d'accueil »**. (iOS n'autorise pas l'installation
 automatique : c'est la procédure officielle Apple pour toute application web.)
 
-## 4. MODIFIÉ — Code d'accès global de l'application
+## 4. HISTORIQUE — Ancien code d'accès de l'application
 
-Nouveau code administrateur unique :
+Le code statique présenté dans la version historique a été retiré de ce rapport. Il doit être considéré comme compromis, car il figurait dans des artefacts de publication et un script de test. Ne le réutilisez pas. Le responsable doit révoquer/faire tourner tout secret serveur associé.
 
-```
-MSP-Catalyste@@007-2026
-```
-
-Appliqué partout (`src/utils/adminConfig.ts`) : Espace Administrateur, générateur de
-codes, enrôlement élèves **et personnel**, encyclopédie, dictionnaire, documents de
-classe, fichiers de ressources. **L'ancien code n'est plus accepté.**
+Les artefacts `dist/` et `deploy/` sont reconstruits après les changements de sécurité; n'utilisez ni ne publiez leurs anciennes copies. L'activation courante vérifie les licences signées MSP1. La clé publique MSP1 doit être fournie avec `VITE_MSP_LICENSE_PUBLIC_KEY` au moment du build; sans elle, l'application ne peut pas vérifier l'activation hors ligne et `npm run deploy:check` bloque la publication. Les accès administrateur de serveur reposent sur des secrets d'environnement côté serveur. L'identifiant historique supprimé de ce dépôt reste considéré compromis : sa suppression locale ne remplace pas une révocation effective côté serveur ni la vérification d'anciens déploiements et caches. Voir `RAPPORT-AUDIT-SECURITE-SUIVI.md` pour l'état détaillé de l'audit et les autres risques ouverts.
 
 ---
 

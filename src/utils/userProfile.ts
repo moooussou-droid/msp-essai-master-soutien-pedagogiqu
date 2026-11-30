@@ -3,7 +3,7 @@
  * Tout est stocké localement (localStorage) sur l'appareil de l'utilisateur.
  */
 
-import { planOfCode, SubscriptionPlan } from './simpleCode';
+import type { SubscriptionPlan } from './simpleCode';
 
 export interface UserActivation {
   activated: boolean;
@@ -12,8 +12,19 @@ export interface UserActivation {
   activatedAt: number;
   /** Date d'expiration de l'abonnement : activation + 1 an (chrono). */
   expiresAt?: number;
-  /** Formule d'abonnement lue dans le code : 999 FCFA/an ou 1500 FCFA/an. */
+  /** Formule d'abonnement lue dans le code. */
   plan?: SubscriptionPlan;
+  /** Origine de la dernière activation, pour distinguer la validation en ligne historique. */
+  activationMethod?: 'msp1-signed' | 'legacy-online';
+  /** Heure de validation en ligne (présente seulement pour les anciens codes six chiffres). */
+  onlineValidatedAt?: number;
+}
+
+export interface SaveActivationOptions {
+  /** Échéance absolue fournie par le registre des anciens codes. */
+  expiresAt?: number;
+  activationMethod?: UserActivation['activationMethod'];
+  onlineValidatedAt?: number;
 }
 
 export interface UserProfile {
@@ -74,12 +85,14 @@ export function getActivationChrono() {
   if (!a || a.activated !== true) {
     return { active: false, expiresAt: null, daysLeft: 0, expired: false, plan: 'complet' as SubscriptionPlan, name: '' };
   }
-  const daysLeft = Math.ceil(((a.expiresAt ?? 0) - Date.now()) / 86400000);
+  const expiresAt = a.expiresAt ?? 0;
+  const daysLeft = Math.ceil((expiresAt - Date.now()) / 86400000);
   return {
     active: true,
-    expiresAt: a.expiresAt ?? null,
+    expiresAt,
     daysLeft,
-    expired: daysLeft < 0,
+    // La date exacte fait autorité : le ceil peut afficher 0 jour pendant presque 24 h après l’échéance.
+    expired: !Number.isFinite(expiresAt) || Date.now() >= expiresAt,
     /*
      * ⚠️ Ne PAS rabattre les plans inconnus sur « complet » sans traiter
      * « pro » (v53) ni les plans École (v64) : un etablissement ayant paye
@@ -113,21 +126,36 @@ export function schoolPlan(): Extract<SubscriptionPlan, 'ecole-primaire' | 'ecol
 }
 
 export function isActivated(): boolean {
-  return getActivation()?.activated === true;
+  const activation = getActivation();
+  return activation?.activated === true
+    && Number.isFinite(activation.expiresAt)
+    && Date.now() < (activation.expiresAt ?? 0);
 }
 
-export function saveActivation(name: string, code: string): void {
+export function saveActivation(
+  name: string,
+  code: string,
+  plan: SubscriptionPlan,
+  options: SaveActivationOptions = {},
+): void {
   const activatedAt = Date.now();
+  const suppliedExpiry = options.expiresAt;
   const data: UserActivation = {
     activated: true,
     name: name.trim(),
     code: code.trim(),
     activatedAt,
-    // Chrono : le code d'accès est valable 1 AN à partir de l'activation.
-    expiresAt: activatedAt + 365 * 86400000,
-    // Tarification : le plan est lu dans le code
-    // (9 = 999, 1 = 1500, 2 = 2500, 6 = École 6000, 7 = École 10000 FCFA/an).
-    plan: planOfCode(code),
+    // Les codes MSP1 historiques gardent le comportement existant : 365 jours
+    // à partir de leur activation. Les codes six chiffres utilisent, eux,
+    // l’échéance exacte renvoyée par le registre après validation en ligne.
+    expiresAt: Number.isFinite(suppliedExpiry) && (suppliedExpiry as number) > 0
+      ? suppliedExpiry
+      : activatedAt + 365 * 86400000,
+    plan,
+    ...(options.activationMethod ? { activationMethod: options.activationMethod } : {}),
+    ...(Number.isFinite(options.onlineValidatedAt)
+      ? { onlineValidatedAt: options.onlineValidatedAt }
+      : {}),
   };
   localStorage.setItem(ACTIVATION_KEY, JSON.stringify(data));
 }

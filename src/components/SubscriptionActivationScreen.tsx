@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { Check, ChevronLeft, Clock3, Crown, KeyRound, MessageCircle, School, ShieldCheck, UserRound } from 'lucide-react';
 import { useSmartBack } from '../utils/useSmartBack';
 import { PLANS, type SubscriptionPlan } from '../utils/subscription';
-import { cleanSimpleCode, formatSimpleCode, isAccessCode, planOfCode } from '../utils/simpleCode';
 import { codeStatus } from '../utils/credentialsVault';
-import { cleanCode, verifyAccessCode } from '../utils/license';
+import { isLegacyActivationCode, verifySignedLicense } from '../utils/license';
+import { activateLegacyCode, legacyActivationErrorMessage } from '../utils/legacyActivation';
+import { isSixDigitLegacyLicenseCode } from '../utils/legacyLicense';
+import { verifyLicenseOnline } from '../utils/licenseServer';
 import { getActivationChrono, getProfile, saveActivation } from '../utils/userProfile';
 import { openWhatsApp, WHATSAPP_DISPLAY } from '../utils/contact';
 
@@ -55,8 +57,6 @@ export default function SubscriptionActivationScreen({ onActivated }: { onActiva
   const [checking, setChecking] = useState(false);
   const [activated, setActivated] = useState(false);
 
-  const detectedPlan = isAccessCode(code) ? planOfCode(code) : null;
-
   function requestActivation() {
     const plan = PLANS[selectedPlan];
     const current = chrono.active
@@ -65,17 +65,12 @@ export default function SubscriptionActivationScreen({ onActivated }: { onActiva
     const message = `Bonjour, je souhaite ${chrono.active ? 'renouveler ou mettre à jour' : 'activer'} mon abonnement Master Soutien Pédagogique.\n\n`
       + `Formule souhaitée : ${plan.label}\nPrix : ${plan.price.toLocaleString('fr-FR')} FCFA / an${current}\n\n`
       + `Nom complet : ${name.trim() || '...'}\nÉtablissement : ${school.trim() || '...'}\nCommune / circonscription : ${commune.trim() || '...'}\n\n`
-      + `Merci de m’indiquer la procédure et de me transmettre mon code d’activation à 6 chiffres.`;
+      + `Merci de m’indiquer la procédure et de me transmettre mon code signé MSP1.`;
     openWhatsApp(message);
   }
 
   function updateCode(raw: string) {
-    if (/^[0-9\s-]*$/.test(raw)) {
-      setCode(cleanSimpleCode(raw).slice(0, 6));
-    } else {
-      // Compatibilité avec les anciens codes alphanumériques.
-      setCode(raw.trim().slice(0, 24));
-    }
+    setCode(raw.slice(0, 1024));
     setError('');
   }
 
@@ -86,21 +81,32 @@ export default function SubscriptionActivationScreen({ onActivated }: { onActiva
       return;
     }
     if (!code.trim()) {
-      setError('Saisissez le code d’activation reçu.');
+      setError('Saisissez le code à six chiffres ou collez le code signé MSP1 reçu.');
       return;
     }
 
     setChecking(true);
     try {
-      const simple = isAccessCode(code);
-      const legacy = !simple ? await verifyAccessCode(name.trim(), code) : false;
-      if (!simple && !legacy) {
-        setError('Code invalide. Vérifiez les chiffres reçus, puis réessayez.');
+      if (isSixDigitLegacyLicenseCode(code)) {
+        const outcome = await activateLegacyCode(name.trim(), code);
+        if (outcome.status !== 'activated') {
+          setError(legacyActivationErrorMessage(outcome));
+          return;
+        }
+        setActivated(true);
+        onActivated?.();
         return;
       }
 
-      const finalCode = simple ? formatSimpleCode(code) : cleanCode(code);
-      const status = codeStatus(finalCode);
+      const license = await verifySignedLicense(name.trim(), code);
+      if (!license) {
+        setError(isLegacyActivationCode(code)
+          ? 'Ce code appartient à l’ancien format et doit être remplacé. Demandez un nouveau code signé à l’équipe d’activation.'
+          : 'Code signé invalide, expiré ou associé à un autre nom. Vérifiez le code reçu et le nom saisi.');
+        return;
+      }
+
+      const status = codeStatus(license.code);
       if (!status.valid) {
         setError(status.reason === 'supprime'
           ? 'Ce code n’est plus valide. Contactez l’équipe d’activation pour en recevoir un nouveau.'
@@ -108,11 +114,24 @@ export default function SubscriptionActivationScreen({ onActivated }: { onActiva
         return;
       }
 
-      saveActivation(name.trim(), finalCode);
+      const onlineStatus = await verifyLicenseOnline(license.code);
+      if (onlineStatus === 'revoked' || onlineStatus === 'not_found') {
+        setError(onlineStatus === 'revoked'
+          ? 'Ce code a été révoqué. Contactez l’équipe d’activation pour obtenir de l’aide.'
+          : 'Ce code n’apparaît pas dans le registre sécurisé. Contactez l’équipe d’activation avant de réessayer.');
+        return;
+      }
+
+      saveActivation(name.trim(), license.code, license.plan);
       setActivated(true);
       onActivated?.();
-    } catch {
-      setError('Impossible de vérifier ce code pour le moment. Réessayez.');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      setError(reason === 'LICENSE_PUBLIC_KEY_NOT_CONFIGURED'
+        ? 'La vérification des nouveaux codes n’est pas configurée dans cette version. Mettez l’application à jour ou contactez l’équipe d’activation.'
+        : reason === 'WEBCRYPTO_UNAVAILABLE'
+          ? 'Ce navigateur ne prend pas en charge la vérification sécurisée. Mettez-le à jour ou ouvrez l’application dans un navigateur récent.'
+          : 'Impossible de vérifier ce code pour le moment. Réessayez.');
     } finally {
       setChecking(false);
     }
@@ -209,15 +228,14 @@ export default function SubscriptionActivationScreen({ onActivated }: { onActiva
         <aside className="space-y-5">
           <div className="msp-activation-panel rounded-[2rem] p-5 sm:p-6 lg:sticky lg:top-24">
             <div className="mb-4"><p className="msp-eyebrow">ÉTAPE 3</p><h3 className="mt-1 text-xl font-black text-slate-950">Vous avez déjà un code ?</h3><p className="mt-1 text-sm text-slate-600">Saisissez-le ici pour activer ou renouveler votre accès.</p></div>
-            <label className="block text-sm font-bold text-slate-700">Code d’activation</label>
+            <label className="block text-sm font-bold text-slate-700">Code à six chiffres ou code signé MSP1</label>
             <div className="relative mt-1.5">
-              <KeyRound className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-              <input type="text" inputMode="text" autoComplete="one-time-code" value={isAccessCode(code) ? formatSimpleCode(code) : code} onChange={(event) => updateCode(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && activateWithCode()} placeholder="000 000" maxLength={24} className="msp-activation-input w-full rounded-xl py-4 pl-11 pr-4 text-center font-mono text-xl font-black tracking-[.24em]" />
+              <KeyRound className="absolute left-3 top-3 h-5 w-5 text-slate-400" />
+              <textarea value={code} onChange={(event) => updateCode(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && (event.ctrlKey || event.metaKey) && activateWithCode()} placeholder="Saisissez les 6 chiffres ou collez le code MSP1" maxLength={1024} rows={3} spellCheck={false} autoCapitalize="off" className="msp-activation-input w-full resize-y rounded-xl py-3 pl-11 pr-4 font-mono text-xs" />
             </div>
-            {detectedPlan && <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">✓ Code détecté : {PLANS[detectedPlan].label}</p>}
             {error && <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
             <button onClick={activateWithCode} disabled={checking} className="msp-primary-button mt-4 flex w-full items-center justify-center gap-2 rounded-2xl py-4 font-black text-white disabled:opacity-60"><Check className="h-5 w-5" />{checking ? 'Vérification…' : 'Activer mon abonnement'}</button>
-            <p className="mt-3 text-xs leading-relaxed text-slate-500">Les codes sont vérifiés sans connexion. L’activation et vos données restent sur cet appareil.</p>
+            <p className="mt-3 text-xs leading-relaxed text-slate-500">Un code à six chiffres demande Internet pour sa première vérification; l’autorisation et la date d’échéance sont ensuite conservées sur cet appareil. Les codes MSP1 signés restent vérifiables hors connexion.</p>
           </div>
 
           <div className="msp-activation-note rounded-2xl p-4">

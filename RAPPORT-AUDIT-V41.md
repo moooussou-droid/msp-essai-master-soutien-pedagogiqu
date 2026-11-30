@@ -2,7 +2,7 @@
 
 Date : 15 septembre 2026
 Version : **v41** · Cache PWA : `master-soutien-v41`
-Code d'accès : `MSP-Catalyste@@007-2026` (inchangé)
+Accès administrateur : ancien contrôle local (historique); remplacé par une authentification serveur dans l’audit sécurité.
 
 ---
 

@@ -28,6 +28,7 @@ import {
 } from '../utils/coursePayment';
 import { copyText } from '../utils/clipboard';
 import { makePdf } from '../utils/pdfMaker';
+import { escapeHtmlText, sanitizePrintDocument } from '../utils/safeHtml';
 
 type Cat = BankCategory | 'Toutes';
 
@@ -120,15 +121,25 @@ export default function ImageBankScreen() {
     setBusy(false);
   }
 
-  function printImage(img: BankImage) {
+  async function printImage(img: BankImage) {
     if (!unlocked(img)) { notify('Réglez d’abord les 100 FCFA auprès du Super Administrateur.'); return; }
     const w = window.open('', '_blank');
     if (!w) { window.print(); return; }
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${img.title}</title>
-      <style>body{margin:0;display:flex;align-items:center;justify-content:center}svg{width:100%;height:auto}</style>
-      </head><body>${renderBankImage(img)}</body></html>`);
-    w.document.close();
-    setTimeout(() => w.print(), 300);
+    try {
+      const title = escapeHtmlText(img.title);
+      // Rasterize the internally generated SVG so the print sanitizer only
+      // needs to accept inert PNG/JPEG data URLs from untrusted HTML.
+      const imageUrl = await svgToPngDataUrl(renderBankImage(img), 1600);
+      const printable = sanitizePrintDocument(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+        <style>body{margin:0;display:flex;align-items:center;justify-content:center}img{width:100%;height:auto}</style>
+        </head><body><img src="${imageUrl}" alt="${title}"></body></html>`);
+      w.document.write(printable);
+      w.document.close();
+      setTimeout(() => w.print(), 300);
+    } catch {
+      w.close();
+      notify('Impression impossible sur cet appareil.');
+    }
   }
 
   const header = (titre: string, onBack: () => void) => (

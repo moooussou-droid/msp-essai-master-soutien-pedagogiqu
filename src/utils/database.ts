@@ -331,6 +331,8 @@ const EXTRA_BACKUP_KEYS = [
   'msp_fiches_pedagogiques',
   'msp_fiches_planning',
   'msp_fiches_emploi_temps',
+  // Révisions intelligentes hors ligne : cartes et historique des réponses.
+  'msp_spaced_review_cards_v1',
   'msp_attendance_records',
   'msp_correspondence_notes',
   'msp_school_calendar_events',

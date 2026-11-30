@@ -2,7 +2,7 @@
 
 ## Ce que cette version ajoute
 
-- Un chat libre avec sélection d’un fournisseur : OpenAI/ChatGPT, Anthropic/Claude, Mistral, Perplexity, Gemini ou DeepSeek. Azure OpenAI reste optionnel.
+- Un chat libre avec sélection d’un fournisseur : OpenAI/ChatGPT, Anthropic/Claude, Perplexity, Gemini ou DeepSeek. Azure OpenAI reste optionnel.
 - Un second mode, distinct de la passerelle distante : LLM Qwen3 0.6B exécuté dans un Web Worker du navigateur, avec WebGPU si disponible et repli WASM/CPU. Le modèle est téléchargé à la demande; après mise en cache, l’inférence n’envoie pas les prompts à un fournisseur cloud. Le moteur pédagogique hors ligne à canevas est conservé.
 - Les écrans dédiés de génération guidée de fiches restent suspendus dans cette version; les demandes de fiche complète sont bloquées. Le chat IA général et le modèle local sur l’appareil restent disponibles pour les autres usages.
 - Une confirmation distincte reste nécessaire avant chaque envoi externe. Le chat affiche le message et l’historique qui seront transmis.
@@ -28,15 +28,15 @@ L’intégration et le build vérifient l’assemblage, mais aucune performance 
 
 1. Ouvrez le projet Supabase utilisé par MSP, puis **SQL Editor**.
 2. Exécutez `supabase/migrations/20261104_ai_gateway.sql` pour la passerelle IA.
-3. Exécutez aussi `supabase/migrations/20261106_prep_fiches_catalog.sql` pour le manifeste public et le bucket des fiches; la migration n’autorise aucune écriture publique.
+3. Exécutez `supabase/migrations/20261106_prep_fiches_catalog.sql` pour le manifeste et le bucket des fiches, puis `supabase/migrations/20261107_oral_resources_catalog.sql` pour le catalogue des arts oraux et son bucket. Les deux migrations n’autorisent aucune écriture publique.
 4. Dans le tableau de bord du projet, ouvrez **Settings → API Keys**. Copiez le **Project URL** et la **Secret key** (`sb_secret_...`), en créant une clé secrète si besoin. Dans Vercel et dans le terminal sécurisé de l’administrateur, nommez-la `SUPABASE_SECRET_KEY`. Cette clé serveur a des droits élevés : ne la mettez jamais dans `VITE_*`, le navigateur, le dépôt Git ou un message. Si vous utilisez encore la clé JWT `service_role`, elle se trouve dans la section **Legacy API Keys** et reste acceptée sous `SUPABASE_SERVICE_ROLE_KEY`. Le code n’envoie pas les nouvelles clés opaques `sb_secret_...` comme Bearer, car elles ne sont pas des JWT.
 
 ## Déploiement obligatoire avec fonctions serveur
 
-Le glisser-déposer d’un dossier statique `deploy/` ou Netlify Drop ne fournit pas les fonctions `/api/ai/*` : il ne peut donc ni activer l’IA centrale ni publier les fiches. Les utilisateurs peuvent néanmoins télécharger le catalogue public des fiches si la migration Supabase est appliquée.
+Le glisser-déposer d’un dossier statique `deploy/` ou Netlify Drop ne fournit pas les fonctions `/api/ai/*` : il ne peut donc ni activer l’IA centrale ni publier les fiches ou les ressources orales. Les utilisateurs peuvent néanmoins lire les catalogues publics déjà publiés si les migrations Supabase correspondantes sont appliquées.
 
 1. Poussez le **projet source complet** dans un dépôt privé GitHub.
-2. Importez ce dépôt dans Vercel; gardez le build `npm run build:lowmem` et le dossier de sortie `dist`. Le `.npmrc` du dépôt évite automatiquement le téléchargement CUDA Linux inutile pendant l’installation. Le `vercel.json` racine référence les quatre fonctions `/api/ai/*`, dont `/api/ai/prep-fiches`; Vercel les découvre depuis `api/`.
+2. Importez ce dépôt dans Vercel; gardez le build `npm run build:lowmem` et le dossier de sortie `dist`. Le `.npmrc` du dépôt évite automatiquement le téléchargement CUDA Linux inutile pendant l’installation. Le `vercel.json` racine référence les cinq fonctions `/api/ai/*`, dont `/api/ai/prep-fiches` et `/api/ai/oral-resources`; Vercel les découvre depuis `api/`.
 3. Dans **Vercel → Settings → Environment Variables**, ajoutez les autres variables listées dans `.env.example`. Les clés exactes de modèles sont à choisir depuis les consoles/API de chaque fournisseur; le serveur ne devine pas un modèle potentiellement retiré.
 4. Créez `MSP_AI_SESSION_SECRET` avec au moins 32 octets aléatoires. Exemple local : `openssl rand -base64 48`.
 5. N’activez que les fournisseurs que vous avez choisis et dont vous acceptez les coûts. Configurez également des plafonds/alertes de dépense dans chaque compte fournisseur. Le quota MSP limite les requêtes, mais ne remplace pas les limites financières du fournisseur.
@@ -45,7 +45,7 @@ Le glisser-déposer d’un dossier statique `deploy/` ou Netlify Drop ne fournit
 Les valeurs doivent être définies **côté serveur**, sans préfixe `VITE_` ou `NEXT_PUBLIC_` :
 
 - Supabase : `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (recommandée, `sb_secret_...`) ou l’ancienne `SUPABASE_SERVICE_ROLE_KEY`, et `MSP_AI_SESSION_SECRET`.
-- Fournisseurs : `OPENAI_API_KEY` + `OPENAI_MODEL` (ou `OPENAI_MODELS`), idem avec `ANTHROPIC`, `MISTRAL`, `PERPLEXITY`, `GEMINI`, `DEEPSEEK`.
+- Fournisseurs : `OPENAI_API_KEY` + `OPENAI_MODEL` (ou `OPENAI_MODELS`), idem avec `ANTHROPIC`, `PERPLEXITY`, `GEMINI`, `DEEPSEEK`.
 - Les identifiants modèle dans `*_MODELS` sont séparés par des virgules; seuls ces modèles seront proposés/acceptés. Si plusieurs modèles sont définis, l’utilisateur peut choisir dans l’interface.
 - Limites : `MSP_AI_PER_MINUTE_LIMIT`, `MSP_AI_GLOBAL_DAILY_LIMIT`, `MSP_AI_MAX_OUTPUT_TOKENS`.
 - Optionnel : `MSP_AI_ALLOWED_ORIGINS` pour une ou plusieurs origines exactes séparées par des virgules.
@@ -72,9 +72,17 @@ npm run ai:access -- revoke CODE_IA_COMPLET
 - Les utilisateurs vérifient les mises à jour à l’ouverture, au retour en ligne et toutes les dix minutes pendant que le module est ouvert. Les pages sont gardées dans IndexedDB pour une consultation hors connexion; le ZIP reste un transfert de secours.
 - Limites de sécurité : 45 MB par page et 200 MB par publication. Les pages de plus de 6 MiB utilisent le protocole reprenable TUS; en cas d’échec, le manifeste précédent reste publié.
 
+## Publication des ressources orales par l’administration
+
+- Exécutez aussi `supabase/migrations/20261107_oral_resources_catalog.sql`. Elle crée `msp_oral_resources_catalog` et le bucket public `msp-arts-oraux`; seuls MP3, MP4, TXT, DOC/DOCX et PDF sont acceptés, jusqu’à 45 Mo par fichier.
+- L’administrateur principal ou le responsable des ressources utilise un code IA `principal` ou `team` dans l’espace de publication de la bibliothèque orale. L’API serveur vérifie l’origine et la session, signe l’envoi, puis actualise atomiquement le catalogue sans perdre les publications concurrentes.
+- Les utilisateurs consultent le catalogue public à l’ouverture de la bibliothèque et au retour en ligne. Ils peuvent lire/écouter en ligne ou télécharger un fichier dans IndexedDB pour le garder hors connexion.
+- Les ajouts personnels, les autres ressources et les données des élèves restent hors de ce catalogue. Un déploiement statique peut lire les ressources publiées mais ne peut pas les publier.
+
 ## Vérification avant ouverture au public
 
 - `npm run test:prep-fiche-cloud` vérifie l’origine, l’exigence de rôle `principal`, la création des URL signées, la validation du manifeste et la préservation atomique des fiches locales/brouillons.
+- `node --test tests/oralResourcesCloud.test.mjs tests/oralResourcesClient.test.mjs` vérifie l’accès admin `principal`/`team`, la validation des formats, l’envoi signé, la fusion sans écrasement concurrent et le cache hors connexion.
 - Créer les codes de test, vérifier que le cookie de session est `HttpOnly`, puis tester connexion/déconnexion, refus d’un code révoqué et quotas.
 - Configurer d’abord un seul fournisseur, vérifier son modèle exact, ses coûts et ses erreurs; ajouter les autres ensuite.
 - `npm audit --omit=dev` signale actuellement **16 vulnérabilités de dépendances de production**, dont **2 critiques** (notamment jsPDF/DOMPurify) et des alertes élevées autour de PDF.js, React Router et SheetJS. Aucun `audit fix --force` n’a été appliqué; examiner et traiter ces mises à jour avant une ouverture publique.
