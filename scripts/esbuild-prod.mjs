@@ -30,8 +30,10 @@ const viteBuildEnv = loadEnv('production', CWD, 'VITE_');
 const esbuildDefines = {
   'process.env.NODE_ENV': '"production"',
   'import.meta.env.DEV': 'false',
-  // esbuild ne remplace pas les variables Vite automatiquement. Seule la
-  // clé publique de vérification est embarquée; aucune clé privée serveur.
+  // Le mode faible mémoire contourne Vite : définir explicitement les variables
+  // publiques utilisées par le client afin d'éviter un crash au démarrage.
+  'import.meta.env.VITE_ENABLE_LEGACY_LICENSE_IMPORT': JSON.stringify(viteBuildEnv.VITE_ENABLE_LEGACY_LICENSE_IMPORT || 'false'),
+  // Seule la clé publique de vérification est embarquée; aucune clé privée serveur.
   'import.meta.env.VITE_MSP_LICENSE_PUBLIC_KEY': JSON.stringify(viteBuildEnv.VITE_MSP_LICENSE_PUBLIC_KEY || ''),
 };
 const DIST = join(CWD, 'dist');
