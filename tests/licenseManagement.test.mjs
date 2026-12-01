@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import {
+  handleAdminConfigStatus,
   handleAdminLegacyLicenses,
   handleAdminLicenses,
   handleAdminSession,
@@ -85,6 +86,89 @@ test('la session principale est serveur, HttpOnly, SameSite=Strict et vérifiabl
   await handleAdminSession(request('DELETE', undefined, { cookie }), logout);
   assert.equal(logout.statusCode, 200);
   assert.match(logout.headers['Set-Cookie'], /Max-Age=0/);
+});
+
+test('le diagnostic de configuration est protégé et ne renvoie que des états sans valeurs', async () => {
+  const { cookie } = await login('198.51.100.39');
+  const unauthenticated = response();
+  await handleAdminConfigStatus(request('POST', {}, { ip: '198.51.100.40' }), unauthenticated);
+  assert.equal(unauthenticated.statusCode, 401);
+
+  const crossOrigin = response();
+  await handleAdminConfigStatus(request('POST', {}, { cookie, origin: 'https://evil.example' }), crossOrigin);
+  assert.equal(crossOrigin.statusCode, 403);
+
+  const temporaryValues = {
+    MSP_AI_SESSION_SECRET: 'diagnostic-ai-session-secret-32-bytes-minimum',
+    OPENAI_API_KEY: 'diagnostic-provider-secret-do-not-return',
+    OPENAI_MODEL: 'diagnostic-private-model-name',
+  };
+  const watched = [...new Set([...Object.keys(temporaryValues), 'SUPABASE_SERVICE_ROLE_KEY'])];
+  const previous = new Map(watched.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, temporaryValues);
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    const clientPublicKey = publicKey.toString('base64');
+    const result = response();
+    await handleAdminConfigStatus(request('POST', {
+      clientLicensePublicKey: clientPublicKey,
+      clientLegacyImportEnabled: true,
+    }, { cookie }), result);
+
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.headers['Cache-Control'], 'no-store, max-age=0');
+    assert.deepEqual(Object.keys(result.body), ['groups']);
+    const items = result.body.groups.flatMap((group) => group.items);
+    const byKey = new Map(items.map((item) => [item.key, item]));
+    const status = (key) => byKey.get(key)?.status;
+    assert.equal(status('MSP_ADMIN_PASSWORD'), 'configured');
+    assert.equal(status('MSP_LICENSE_PRIVATE_KEY'), 'configured');
+    assert.equal(status('MSP_LICENSE_PUBLIC_KEY'), 'configured');
+    assert.equal(status('VITE_MSP_LICENSE_PUBLIC_KEY'), 'configured');
+    assert.equal(status('MSP1_SIGNATURE_READY'), 'configured');
+    assert.equal(status('MSP_AI_SESSION_SECRET'), 'configured');
+    assert.equal(status('SUPABASE_CONNECTION'), 'configured');
+    assert.equal(status('provider:openai'), 'configured');
+    assert.equal(status('LEGACY_LICENSE_IMPORT_GUARD'), 'enabled');
+
+    const expectedConfigKeys = [
+      'SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
+      'MSP_ADMIN_PASSWORD', 'MSP_ADMIN_SESSION_SECRET', 'MSP_LICENSE_PRIVATE_KEY',
+      'MSP_LICENSE_PUBLIC_KEY', 'VITE_MSP_LICENSE_PUBLIC_KEY', 'MSP_LEGACY_LICENSE_PEPPER',
+      'MSP_LEGACY_LICENSE_IMPORT_ENABLED', 'VITE_ENABLE_LEGACY_LICENSE_IMPORT',
+      'MSP_AI_SESSION_SECRET', 'MSP_AI_PER_MINUTE_LIMIT', 'MSP_AI_GLOBAL_DAILY_LIMIT',
+      'MSP_AI_MAX_OUTPUT_TOKENS', 'MSP_AI_ALLOWED_ORIGINS', 'OPENAI_API_KEY', 'OPENAI_MODEL',
+      'OPENAI_MODELS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_MODELS',
+      'PERPLEXITY_API_KEY', 'PERPLEXITY_MODEL', 'PERPLEXITY_MODELS', 'GEMINI_API_KEY',
+      'GEMINI_MODEL', 'GEMINI_MODELS', 'DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL', 'DEEPSEEK_MODELS',
+      'AZURE_OPENAI_ENDPOINT', 'AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_DEPLOYMENT',
+      'AZURE_OPENAI_DEPLOYMENTS', 'AZURE_OPENAI_API_VERSION', 'ONNXRUNTIME_NODE_INSTALL',
+    ];
+    for (const key of expectedConfigKeys) assert.equal(byKey.has(key), true, `diagnostic missing ${key}`);
+    for (const item of items) {
+      assert.ok(Object.keys(item).every((key) => ['key', 'label', 'status', 'note'].includes(key)));
+      assert.ok(['configured', 'missing', 'invalid', 'mismatch', 'incomplete', 'optional', 'enabled', 'disabled', 'default'].includes(item.status));
+    }
+
+    const serialized = JSON.stringify(result.body);
+    for (const privateValue of [
+      configuredEnvironment.MSP_ADMIN_PASSWORD,
+      configuredEnvironment.MSP_ADMIN_SESSION_SECRET,
+      configuredEnvironment.SUPABASE_SECRET_KEY,
+      configuredEnvironment.MSP_LICENSE_PRIVATE_KEY,
+      configuredEnvironment.MSP_LEGACY_LICENSE_PEPPER,
+      temporaryValues.MSP_AI_SESSION_SECRET,
+      temporaryValues.OPENAI_API_KEY,
+      temporaryValues.OPENAI_MODEL,
+      clientPublicKey,
+      configuredEnvironment.SUPABASE_URL,
+    ]) assert.equal(serialized.includes(privateValue), false, `response leaked ${privateValue}`);
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test('connexion inter-origine refusée et tentatives de mot de passe limitées par fenêtre', async () => {

@@ -12,10 +12,10 @@
  * donc précédé d'une validation du format et d'une SAUVEGARDE automatique
  * restaurable en un clic.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Megaphone, Plus, Trash2, Eye, EyeOff, Database, Save, RotateCcw,
-  AlertTriangle, Trophy, Search,
+  AlertTriangle, Trophy, Search, ShieldCheck, RefreshCw,
 } from 'lucide-react';
 import {
   Announcement, AnnouncementLevel, LEVEL_LABELS, addAnnouncement,
@@ -30,6 +30,22 @@ const CLES_SENSIBLES = [
 ];
 
 const BACKUP_PREFIX = 'msp_backup_before_edit::';
+
+type ServerConfigItem = { key: string; label: string; status: string; note?: string };
+type ServerConfigGroup = { id: string; label: string; items: ServerConfigItem[] };
+type ServerConfigResponse = { groups: ServerConfigGroup[] };
+
+const CONFIG_STATUS_PRESENTATION: Record<string, { label: string; className: string }> = {
+  configured: { label: 'Présent', className: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  enabled: { label: 'Activé', className: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  missing: { label: 'Manquant', className: 'bg-red-100 text-red-800 border-red-200' },
+  invalid: { label: 'Invalide', className: 'bg-red-100 text-red-800 border-red-200' },
+  mismatch: { label: 'Ne correspond pas', className: 'bg-amber-100 text-amber-900 border-amber-200' },
+  incomplete: { label: 'Incomplet', className: 'bg-amber-100 text-amber-900 border-amber-200' },
+  optional: { label: 'Facultatif', className: 'bg-gray-100 text-gray-700 border-gray-200' },
+  disabled: { label: 'Désactivé', className: 'bg-gray-100 text-gray-700 border-gray-200' },
+  default: { label: 'Valeur par défaut', className: 'bg-blue-100 text-blue-800 border-blue-200' },
+};
 
 function libelleCle(k: string): string {
   const noms: Record<string, string> = {
@@ -238,6 +254,47 @@ function DonneesTab() {
   const [valeur, setValeur] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [serverConfig, setServerConfig] = useState<ServerConfigResponse | null>(null);
+  const [serverConfigLoading, setServerConfigLoading] = useState(false);
+  const [serverConfigError, setServerConfigError] = useState('');
+
+  const actualiserConfigurationServeur = useCallback(async (signal?: AbortSignal) => {
+    setServerConfigLoading(true);
+    setServerConfigError('');
+    try {
+      const response = await fetch('/api/admin/config-status', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          // Seules les deux informations publiques déjà présentes dans le build
+          // servent à contrôler la concordance des garde-fous côté serveur.
+          clientLicensePublicKey: import.meta.env.VITE_MSP_LICENSE_PUBLIC_KEY || '',
+          clientLegacyImportEnabled: import.meta.env.VITE_ENABLE_LEGACY_LICENSE_IMPORT === 'true',
+        }),
+        signal,
+      });
+      let result: Partial<ServerConfigResponse> & { message?: string } = {};
+      try { result = await response.json(); } catch { /* réponse absente ou illisible */ }
+      if (!response.ok) throw new Error(result.message || 'La vérification sécurisée est indisponible.');
+      if (!Array.isArray(result.groups)) throw new Error('La réponse de vérification est incomplète.');
+      setServerConfig({ groups: result.groups });
+    } catch (error) {
+      if (signal?.aborted) return;
+      setServerConfig(null);
+      setServerConfigError(error instanceof Error
+        ? error.message
+        : 'Impossible de charger l’état de configuration serveur.');
+    } finally {
+      if (!signal?.aborted) setServerConfigLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void actualiserConfigurationServeur(controller.signal);
+    return () => controller.abort();
+  }, [actualiserConfigurationServeur]);
 
   function lister() {
     const out: string[] = [];
@@ -301,9 +358,83 @@ function DonneesTab() {
   }
 
   const visibles = cles.filter((k) => k.toLowerCase().includes(filtre.toLowerCase()) || libelleCle(k).toLowerCase().includes(filtre.toLowerCase()));
+  const configurationItems = serverConfig?.groups.flatMap((group) => group.items) ?? [];
+  const configurationPointsAVerifier = configurationItems.filter((item) =>
+    ['missing', 'invalid', 'mismatch', 'incomplete'].includes(item.status),
+  ).length;
 
   return (
-    <section className="bg-white rounded-2xl shadow p-4">
+    <div className="space-y-4">
+      <section className="bg-white rounded-2xl shadow p-4" data-testid="server-config-status">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="font-black text-gray-900 flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-700" /> État de la configuration serveur
+            </h3>
+            <p className="text-sm text-gray-600 mt-1">
+              Diagnostic en lecture seule, protégé par la session de l’administration principale.
+              La réponse contient uniquement des libellés, des états et des indications générales;
+              aucune valeur secrète n’est affichée ni conservée dans localStorage ou les sauvegardes.
+              La connectivité réelle auprès de Supabase ou des fournisseurs n’est pas testée.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => { void actualiserConfigurationServeur(); }}
+            disabled={serverConfigLoading}
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            data-testid="server-config-refresh"
+          >
+            <RefreshCw className={`w-4 h-4 ${serverConfigLoading ? 'animate-spin' : ''}`} />
+            {serverConfigLoading ? 'Vérification…' : 'Actualiser'}
+          </button>
+        </div>
+
+        {serverConfigError && (
+          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
+            {serverConfigError}
+          </p>
+        )}
+        {!serverConfig && serverConfigLoading && (
+          <p className="mt-3 text-sm text-gray-500" role="status">Lecture des états côté serveur…</p>
+        )}
+        {serverConfig && (
+          <>
+            <p className={`mt-3 text-sm font-semibold ${configurationPointsAVerifier ? 'text-amber-800' : 'text-emerald-800'}`} role="status">
+              {configurationPointsAVerifier
+                ? `${configurationPointsAVerifier} paramètre(s) manquant(s), invalide(s) ou à vérifier.`
+                : 'Aucun paramètre requis à corriger selon ce diagnostic.'}
+            </p>
+            <div className="mt-3 space-y-4">
+              {serverConfig.groups.map((group) => (
+                <section key={group.id} className="rounded-xl border border-gray-200 p-3">
+                  <h4 className="font-bold text-gray-800">{group.label}</h4>
+                  <div className="mt-2 grid gap-2 md:grid-cols-2">
+                    {group.items.map((item) => {
+                      const presentation = CONFIG_STATUS_PRESENTATION[item.status]
+                        || { label: 'État inconnu', className: 'bg-red-100 text-red-800 border-red-200' };
+                      return (
+                        <div key={item.key} className="min-w-0 rounded-lg bg-gray-50 p-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="min-w-0 text-sm font-semibold text-gray-800">{item.label}</p>
+                            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold ${presentation.className}`}>
+                              {presentation.label}
+                            </span>
+                          </div>
+                          <code className="mt-1 block break-all text-[10px] text-gray-500">{item.key}</code>
+                          {item.note && <p className="mt-1 text-xs leading-relaxed text-gray-600">{item.note}</p>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="bg-white rounded-2xl shadow p-4">
       <h3 className="font-black text-gray-900 flex items-center gap-2">
         <Database className="w-5 h-5 text-slate-700" /> Modifier n’importe quelle information
       </h3>
@@ -311,7 +442,8 @@ function DonneesTab() {
       <div className="mt-2 rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex gap-2">
         <AlertTriangle className="w-5 h-5 shrink-0" />
         <span>
-          Outil réservé au Super Administrateur. Une donnée mal modifiée peut perturber
+          Outil réservé au Super Administrateur. Il agit uniquement sur les données locales de cet appareil
+          et ne lit ni ne configure les variables serveur. Une donnée mal modifiée peut perturber
           l’application. Chaque enregistrement crée une sauvegarde restaurable par le bouton
           « Restaurer la valeur précédente ».
         </span>
@@ -373,6 +505,7 @@ function DonneesTab() {
           )}
         </div>
       </div>
-    </section>
+      </section>
+    </div>
   );
 }

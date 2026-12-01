@@ -245,6 +245,278 @@ function getLicensePublicKey() {
   throw httpError(503, 'LICENSE_SERVER_NOT_CONFIGURED', 'La vérification des codes signés n’est pas configurée sur le serveur.');
 }
 
+const CONFIG_STATUS_VALUES = new Set(['configured', 'missing', 'invalid', 'mismatch', 'incomplete', 'optional', 'enabled', 'disabled', 'default']);
+
+function statusItem(key, label, status, note = '') {
+  return {
+    key,
+    label,
+    status: CONFIG_STATUS_VALUES.has(status) ? status : 'invalid',
+    ...(note ? { note } : {}),
+  };
+}
+
+function envValue(key) {
+  return String(process.env[key] || '');
+}
+
+function secretStatus(key, minBytes = 1) {
+  const value = envValue(key);
+  if (!value) return 'missing';
+  if (!value.trim()) return 'invalid';
+  return Buffer.byteLength(value, 'utf8') >= minBytes ? 'configured' : 'invalid';
+}
+
+function variableStatus(key, missingStatus = 'missing') {
+  const value = envValue(key);
+  if (!value) return missingStatus;
+  return value.trim() ? 'configured' : 'invalid';
+}
+
+function numericSettingStatus(key, min, max) {
+  const value = envValue(key).trim();
+  if (!value) return 'default';
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= min && parsed <= max ? 'configured' : 'invalid';
+}
+
+function booleanFlagStatus(key) {
+  const value = envValue(key).trim().toLowerCase();
+  if (!value || value === 'false') return 'disabled';
+  if (value === 'true') return 'enabled';
+  return 'invalid';
+}
+
+function allowedOriginsStatus() {
+  const value = envValue('MSP_AI_ALLOWED_ORIGINS').trim();
+  if (!value) return 'default';
+  const origins = value.split(',').map((item) => item.trim());
+  if (origins.some((item) => {
+    try {
+      const parsed = new URL(item);
+      return !['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== item || Boolean(parsed.username || parsed.password);
+    } catch { return true; }
+  })) return 'invalid';
+  return 'configured';
+}
+
+function parseEd25519PublicKey(encoded) {
+  const value = String(encoded || '').trim();
+  if (!value || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  try {
+    const key = createPublicKey({ key: Buffer.from(value, 'base64'), format: 'der', type: 'spki' });
+    return key.asymmetricKeyType === 'ed25519' ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+function adminConfigurationStatus(clientPublicKey, clientLegacyImportEnabled) {
+  const adminPassword = secretStatus('MSP_ADMIN_PASSWORD', 16);
+  const adminSession = secretStatus('MSP_ADMIN_SESSION_SECRET', SESSION_SECRET_MIN_BYTES);
+
+  let licensePrivateKey = null;
+  let licensePrivateStatus = secretStatus('MSP_LICENSE_PRIVATE_KEY');
+  if (licensePrivateStatus === 'configured') {
+    try {
+      licensePrivateKey = createPrivateKey(normalizePem(process.env.MSP_LICENSE_PRIVATE_KEY));
+      if (licensePrivateKey.asymmetricKeyType !== 'ed25519') {
+        licensePrivateKey = null;
+        licensePrivateStatus = 'invalid';
+      }
+    } catch {
+      licensePrivateKey = null;
+      licensePrivateStatus = 'invalid';
+    }
+  }
+  const derivedLicensePublic = licensePrivateKey
+    ? createPublicKey(licensePrivateKey).export({ format: 'der', type: 'spki' })
+    : null;
+
+  const serverLicensePublicEncoded = envValue('MSP_LICENSE_PUBLIC_KEY').trim();
+  const serverLicensePublicKey = parseEd25519PublicKey(serverLicensePublicEncoded);
+  let serverLicensePublicStatus = !serverLicensePublicEncoded
+    ? (licensePrivateStatus === 'configured' ? 'optional' : 'missing')
+    : serverLicensePublicKey ? 'configured' : 'invalid';
+  if (serverLicensePublicKey && derivedLicensePublic
+    && !safeEqual(serverLicensePublicKey.export({ format: 'der', type: 'spki' }), derivedLicensePublic)) {
+    serverLicensePublicStatus = 'mismatch';
+  }
+
+  const clientLicensePublicKey = parseEd25519PublicKey(clientPublicKey);
+  let clientLicensePublicStatus = !String(clientPublicKey || '').trim()
+    ? 'missing'
+    : clientLicensePublicKey ? 'configured' : 'invalid';
+  const expectedLicensePublic = derivedLicensePublic
+    || serverLicensePublicKey?.export({ format: 'der', type: 'spki' })
+    || null;
+  if (clientLicensePublicKey && expectedLicensePublic
+    && !safeEqual(clientLicensePublicKey.export({ format: 'der', type: 'spki' }), expectedLicensePublic)) {
+    clientLicensePublicStatus = 'mismatch';
+  }
+  const licenseStatuses = [licensePrivateStatus, serverLicensePublicStatus, clientLicensePublicStatus];
+  const licenseSignatureStatus = licenseStatuses.includes('mismatch')
+    ? 'mismatch'
+    : licenseStatuses.includes('invalid')
+      ? 'invalid'
+      : licensePrivateStatus === 'configured'
+        && ['configured', 'optional'].includes(serverLicensePublicStatus)
+        && clientLicensePublicStatus === 'configured'
+          ? 'configured'
+          : 'incomplete';
+
+  const legacyPepperStatus = secretStatus('MSP_LEGACY_LICENSE_PEPPER', LEGACY_CODE_PEPPER_MIN_BYTES);
+  const serverLegacyImportStatus = booleanFlagStatus('MSP_LEGACY_LICENSE_IMPORT_ENABLED');
+  const serverLegacyImportEnabled = serverLegacyImportStatus === 'enabled';
+  const clientImportFlag = clientLegacyImportEnabled === true;
+  const legacyImportStatus = serverLegacyImportEnabled && clientImportFlag
+    ? 'enabled'
+    : serverLegacyImportStatus === 'invalid' ? 'invalid' : 'disabled';
+
+  const supabaseUrlRaw = envValue('SUPABASE_URL');
+  const supabaseUrl = supabaseUrlRaw.trim();
+  let supabaseUrlStatus = !supabaseUrlRaw ? 'missing' : 'invalid';
+  if (supabaseUrl) {
+    try {
+      const parsed = new URL(supabaseUrl);
+      supabaseUrlStatus = ['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+        ? 'configured'
+        : 'invalid';
+    } catch { supabaseUrlStatus = 'invalid'; }
+  }
+  const hasSupabaseSecret = Boolean(envValue('SUPABASE_SECRET_KEY'));
+  const hasSupabaseServiceRole = Boolean(envValue('SUPABASE_SERVICE_ROLE_KEY'));
+  const supabaseSecretStatus = variableStatus(
+    'SUPABASE_SECRET_KEY',
+    hasSupabaseServiceRole ? 'optional' : 'missing',
+  );
+  const supabaseServiceRoleStatus = variableStatus(
+    'SUPABASE_SERVICE_ROLE_KEY',
+    hasSupabaseSecret ? 'optional' : 'missing',
+  );
+  // getSupabaseConfig privilégie SUPABASE_SECRET_KEY : une valeur présente mais
+  // invalide ne doit pas être masquée par une clé service_role de secours.
+  const selectedSupabaseKeyStatus = hasSupabaseSecret ? supabaseSecretStatus : supabaseServiceRoleStatus;
+  const supabaseAccessStatus = supabaseUrlStatus === 'invalid' || selectedSupabaseKeyStatus === 'invalid'
+    ? 'invalid'
+    : supabaseUrlStatus === 'configured' && selectedSupabaseKeyStatus === 'configured'
+      ? 'configured'
+      : 'missing';
+
+  const aiSessionStatus = secretStatus('MSP_AI_SESSION_SECRET', 32);
+  const providerDefinitions = [
+    { id: 'openai', label: 'OpenAI / ChatGPT', apiKey: 'OPENAI_API_KEY', model: 'OPENAI_MODEL', models: 'OPENAI_MODELS' },
+    { id: 'anthropic', label: 'Anthropic / Claude', apiKey: 'ANTHROPIC_API_KEY', model: 'ANTHROPIC_MODEL', models: 'ANTHROPIC_MODELS' },
+    { id: 'perplexity', label: 'Perplexity', apiKey: 'PERPLEXITY_API_KEY', model: 'PERPLEXITY_MODEL', models: 'PERPLEXITY_MODELS' },
+    { id: 'gemini', label: 'Google Gemini', apiKey: 'GEMINI_API_KEY', model: 'GEMINI_MODEL', models: 'GEMINI_MODELS' },
+    { id: 'deepseek', label: 'DeepSeek', apiKey: 'DEEPSEEK_API_KEY', model: 'DEEPSEEK_MODEL', models: 'DEEPSEEK_MODELS' },
+    { id: 'azure', label: 'Azure OpenAI', apiKey: 'AZURE_OPENAI_API_KEY', model: 'AZURE_OPENAI_DEPLOYMENT', models: 'AZURE_OPENAI_DEPLOYMENTS', endpoint: 'AZURE_OPENAI_ENDPOINT' },
+  ];
+  const aiProviderItems = providerDefinitions.flatMap((provider) => {
+    const apiKeyRaw = envValue(provider.apiKey);
+    const modelRaw = envValue(provider.model);
+    const modelsRaw = envValue(provider.models);
+    const endpointRaw = provider.endpoint ? envValue(provider.endpoint) : '';
+    const anyInput = Boolean(apiKeyRaw || modelRaw || modelsRaw || endpointRaw);
+    const missingStatus = anyInput ? 'missing' : 'optional';
+    const apiKeyStatus = variableStatus(provider.apiKey, missingStatus);
+    const modelStatus = variableStatus(provider.model, modelsRaw ? 'optional' : missingStatus);
+    const modelsStatus = variableStatus(provider.models, modelRaw ? 'optional' : missingStatus);
+    const effectiveModelRaw = modelsRaw || modelRaw;
+    const effectiveModelStatus = !effectiveModelRaw
+      ? missingStatus
+      : effectiveModelRaw.split(',').some((value) => value.trim()) ? 'configured' : 'invalid';
+    const endpointStatus = provider.endpoint
+      ? variableStatus(provider.endpoint, missingStatus)
+      : 'configured';
+    const ready = apiKeyStatus === 'configured'
+      && effectiveModelStatus === 'configured'
+      && endpointStatus === 'configured';
+    const status = ready
+      ? 'configured'
+      : [apiKeyStatus, effectiveModelStatus, endpointStatus].includes('invalid')
+        ? 'invalid'
+        : anyInput ? 'incomplete' : 'optional';
+    const note = status === 'configured'
+      ? 'Clé, modèle et paramètres requis présents; les valeurs restent masquées.'
+      : status === 'optional'
+        ? 'Fournisseur facultatif, non configuré.'
+        : status === 'invalid'
+          ? 'Une ou plusieurs variables sont invalides; consultez les états individuels ci-dessous.'
+          : `Configuration incomplète. À vérifier : ${[
+            apiKeyStatus === 'missing' ? provider.apiKey : '',
+            effectiveModelStatus === 'missing' ? `${provider.model} ou ${provider.models}` : '',
+            provider.endpoint && endpointStatus === 'missing' ? provider.endpoint : '',
+          ].filter(Boolean).join(', ')}.`;
+    const details = [
+      statusItem(provider.apiKey, `${provider.label} — ${provider.apiKey}`, apiKeyStatus, 'Clé secrète serveur; valeur jamais renvoyée.'),
+      statusItem(provider.model, `${provider.label} — ${provider.model}`, modelStatus, `Alternative à ${provider.models}; aucune valeur de modèle n’est affichée.`),
+      statusItem(provider.models, `${provider.label} — ${provider.models}`, modelsStatus, `Alternative à ${provider.model}; aucune valeur de modèle n’est affichée.`),
+      ...(provider.endpoint
+        ? [statusItem(provider.endpoint, `${provider.label} — ${provider.endpoint}`, endpointStatus, 'Adresse du service masquée.')]
+        : []),
+    ];
+    return [statusItem(`provider:${provider.id}`, provider.label, status, note), ...details];
+  });
+
+  return {
+    groups: [
+      {
+        id: 'administration',
+        label: 'Administration principale',
+        items: [
+          statusItem('MSP_ADMIN_PASSWORD', 'Mot de passe principal', adminPassword, 'Au moins 16 caractères; valeur jamais renvoyée.'),
+          statusItem('MSP_ADMIN_SESSION_SECRET', 'Secret de session admin', adminSession, 'Au moins 32 octets; valeur jamais renvoyée.'),
+        ],
+      },
+      {
+        id: 'licenses',
+        label: 'Signature des codes MSP1',
+        items: [
+          statusItem('MSP_LICENSE_PRIVATE_KEY', 'Clé privée Ed25519 serveur', licensePrivateStatus, 'La clé privée n’est jamais renvoyée par cette vérification.'),
+          statusItem('MSP_LICENSE_PUBLIC_KEY', 'Clé publique serveur', serverLicensePublicStatus, serverLicensePublicStatus === 'optional' ? 'Facultative si elle peut être dérivée de la clé privée Ed25519 valide.' : ''),
+          statusItem('VITE_MSP_LICENSE_PUBLIC_KEY', 'Clé publique incluse dans cette version', clientLicensePublicStatus, 'Le code public intégré au build est vérifié sans afficher sa valeur.'),
+          statusItem('MSP1_SIGNATURE_READY', 'Paire et clé du build concordantes', licenseSignatureStatus),
+        ],
+      },
+      {
+        id: 'legacy',
+        label: 'Codes historiques',
+        items: [
+          statusItem('MSP_LEGACY_LICENSE_PEPPER', 'Empreinte HMAC serveur', legacyPepperStatus, 'Au moins 32 octets; valeur jamais renvoyée.'),
+          statusItem('MSP_LEGACY_LICENSE_IMPORT_ENABLED', 'Import serveur des anciens codes', serverLegacyImportStatus),
+          statusItem('VITE_ENABLE_LEGACY_LICENSE_IMPORT', 'Import affiché dans ce build', clientImportFlag ? 'enabled' : 'disabled'),
+          statusItem('LEGACY_LICENSE_IMPORT_GUARD', 'Double garde-fou d’import', legacyImportStatus),
+        ],
+      },
+      {
+        id: 'supabase',
+        label: 'Supabase',
+        items: [
+          statusItem('SUPABASE_URL', 'URL du projet', supabaseUrlStatus, 'Seul le statut est affiché, pas l’URL.'),
+          statusItem('SUPABASE_SECRET_KEY', 'Clé secrète Supabase recommandée', supabaseSecretStatus, 'Valeur jamais renvoyée; prioritaire sur service_role dans le serveur.'),
+          statusItem('SUPABASE_SERVICE_ROLE_KEY', 'Clé service_role de compatibilité', supabaseServiceRoleStatus, 'Solution de repli si SUPABASE_SECRET_KEY est absente; valeur jamais renvoyée.'),
+          statusItem('SUPABASE_CONNECTION', 'Configuration d’accès Supabase', supabaseAccessStatus, 'Présence de l’URL et d’une clé sélectionnable; la connectivité réseau n’est pas testée.'),
+        ],
+      },
+      {
+        id: 'ai',
+        label: 'Passerelle et fournisseurs IA',
+        items: [
+          statusItem('MSP_AI_SESSION_SECRET', 'Secret de session IA', aiSessionStatus, 'Au moins 32 octets; valeur jamais renvoyée.'),
+          ...aiProviderItems,
+          statusItem('MSP_AI_PER_MINUTE_LIMIT', 'Limite de requêtes par minute', numericSettingStatus('MSP_AI_PER_MINUTE_LIMIT', 1, 20)),
+          statusItem('MSP_AI_GLOBAL_DAILY_LIMIT', 'Quota journalier global', numericSettingStatus('MSP_AI_GLOBAL_DAILY_LIMIT', 1, 100000)),
+          statusItem('MSP_AI_MAX_OUTPUT_TOKENS', 'Limite de sortie IA', numericSettingStatus('MSP_AI_MAX_OUTPUT_TOKENS', 256, 8192)),
+          statusItem('MSP_AI_ALLOWED_ORIGINS', 'Origines autorisées', allowedOriginsStatus(), 'Les adresses ne sont jamais affichées; par défaut, seules les requêtes de même origine sont acceptées.'),
+          statusItem('AZURE_OPENAI_API_VERSION', 'Version API Azure OpenAI', variableStatus('AZURE_OPENAI_API_VERSION', 'default'), 'Version non affichée; valeur par défaut appliquée si absente.'),
+          statusItem('ONNXRUNTIME_NODE_INSTALL', 'Paramètre d’installation du build', variableStatus('ONNXRUNTIME_NODE_INSTALL', 'optional'), 'Paramètre facultatif de build, sans valeur affichée; non requis au runtime.'),
+        ],
+      },
+    ],
+  };
+}
+
 function validatePayload(payload, { allowExpired = false } = {}) {
   if (!payload || payload.v !== 1 || typeof payload.n !== 'string' || payload.n.length < 2 || payload.n.length > 160) return null;
   if (!ALLOWED_PLANS.has(payload.p)) return null;
@@ -364,6 +636,25 @@ export async function handleAdminSession(req, res) {
     });
   } catch (error) {
     return errorResponse(res, error, 'ADMIN_SESSION_ERROR', 'Impossible de vérifier la session administrateur.');
+  }
+}
+
+export async function handleAdminConfigStatus(req, res) {
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED', message: 'Méthode non autorisée.' });
+    }
+    requireSameOrigin(req);
+    requireAdminSession(req);
+    const body = await readJsonBody(req, 2048);
+    const clientPublicKey = typeof body?.clientLicensePublicKey === 'string'
+      ? body.clientLicensePublicKey.slice(0, 1024)
+      : '';
+    const clientLegacyImportEnabled = body?.clientLegacyImportEnabled === true;
+    return sendJson(res, 200, adminConfigurationStatus(clientPublicKey, clientLegacyImportEnabled));
+  } catch (error) {
+    return errorResponse(res, error, 'ADMIN_CONFIG_STATUS_ERROR', 'Impossible de vérifier la configuration serveur.');
   }
 }
 
