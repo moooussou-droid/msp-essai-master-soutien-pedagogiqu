@@ -1,0 +1,1738 @@
+From 9dbb2db1e348862aa86aa69d78d9f59a3c6f0e50 Mon Sep 17 00:00:00 2001
+From: MSP <msp@example.com>
+Date: Sat, 5 Dec 2026 07:10:24 +0000
+Subject: [PATCH] =?UTF-8?q?v80=20:=20Excel=20depuis=20le=20PDF=20de=20la?=
+ =?UTF-8?q?=20liste,=20photos=20reli=C3=A9es=20aux=20noms,=20fiches=20acce?=
+ =?UTF-8?q?ssibles?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ RAPPORT-V80.md                            | 114 +++++++
+ src/App.tsx                               |  14 +-
+ src/components/EducMasterPhotosScreen.tsx |  92 ++++++
+ src/components/PhotoNameLinker.tsx        | 379 ++++++++++++++++++++++
+ src/components/SimpleHomeExperience.tsx   |  19 ++
+ src/components/StudentListPdfScreen.tsx   |  28 +-
+ src/utils/database.ts                     |   2 +
+ src/utils/educMasterPhotos.ts             |  64 ++++
+ src/utils/rosterMatching.ts               | 169 ++++++++++
+ src/utils/studentListPdf.ts               |  69 +++-
+ tests/e2e-v80-photos.mjs                  | 186 +++++++++++
+ tests/pdfPipeline.test.mjs                | 107 ++++++
+ tests/rosterMatching.test.mjs             | 116 +++++++
+ tests/studentListPdf.test.mjs             |  91 ++++++
+ 14 files changed, 1429 insertions(+), 21 deletions(-)
+ create mode 100644 RAPPORT-V80.md
+ create mode 100644 src/components/PhotoNameLinker.tsx
+ create mode 100644 src/utils/rosterMatching.ts
+ create mode 100644 tests/e2e-v80-photos.mjs
+ create mode 100644 tests/pdfPipeline.test.mjs
+ create mode 100644 tests/rosterMatching.test.mjs
+
+diff --git a/RAPPORT-V80.md b/RAPPORT-V80.md
+new file mode 100644
+index 0000000..1df0c82
+--- /dev/null
++++ b/RAPPORT-V80.md
+@@ -0,0 +1,114 @@
++# Rapport v80 — listes PDF, photos reliées aux noms, fiches accessibles
++
++_Date : 11 octobre 2026 · version précédente : v79 (essai 1 h, accueil simplifié)_
++
++## 1. Créer l’Excel d’une classe à partir du PDF de la liste
++
++**Problème** : beaucoup d’enseignants n’ont pas l’export Excel d’EducMaster et ne
++disposent que du PDF de la liste des élèves.
++
++**Ce qui est fait**
++- Depuis la liste des élèves d’une classe, un nouveau bouton
++  « Pas d’export Excel ? Créer l’Excel depuis le PDF de la liste » ouvre
++  l’écran `/liste-pdf-excel/:id`, **classe déjà présélectionnée**.
++- L’écran lit le PDF (texte ou OCR local) et ne retient que trois informations :
++  **matricule**, **NOM**, **Prénoms**.
++- Les **numéros d’ordre ne sont jamais utilisés** : `1`, `01`, `1.`, `1)`,
++  `(1)`, `1er`, `1ère`, `2e`, « N° 1 », « no 1 », « numéro 1 », « rang 1 »,
++  « 1er » sont reconnus puis supprimés **avant** toute lecture.
++- Le **NOM est toujours écrit en majuscules** (aperçu compris), les prénoms
++  gardent leur casse normale.
++- Le matricule peut se trouver **en tête ou en fin de ligne** ; un nombre de
++  4 chiffres et plus reste un matricule, un petit nombre isolé est un rang.
++- L’aperçu reste modifiable ligne par ligne avant la création du classeur.
++
++**Fichiers** : `src/utils/studentListPdf.ts`, `src/components/StudentListPdfScreen.tsx`,
++`src/App.tsx` (lien + route `:id`).
++
++## 2. Section « Photo d’identité EducMaster » : ignorer les numéros d’ordre
++
++La même règle s’applique à l’import du PDF de la liste depuis la section photos :
++un bouton « Importer la liste PDF » complète les matricules, les NOM (majuscules)
++et les prénoms des élèves **sans jamais transformer un numéro d’ordre en
++matricule ou en nom**. Le rapprochement se fait d’abord par matricule, puis par
++NOM + Prénoms (accents, casse et ponctuation ignorés). Les champs déjà remplis
++ne sont pas écrasés — sauf le NOM, remis en majuscules.
++
++**Fichiers** : `src/utils/rosterMatching.ts`, `src/components/EducMasterPhotosScreen.tsx`.
++
++## 3. Relier chaque visage au nom, puis renommer les photos
++
++Une fois les photos et la liste disponibles, un nouveau panneau
++« Relier les visages aux noms » apparaît dans la section photos :
++
++1. les photos importées s’affichent en vignettes ;
++2. l’application **propose automatiquement** un élève quand le nom du fichier
++   contient le nom, les prénoms ou le matricule (`KOFFI_Jean_Paul.jpg`,
++   `001234.png`) ;
++3. sinon, on touche la photo puis on touche le nom de l’élève (recherche par
++   nom, prénom ou matricule) ;
++4. un élève ne peut être relié qu’à une seule photo ;
++5. le nom du fichier est calculé en direct :
++   **`matricule_NOM_Prenom_Prenom`** (ex. `104120183578_ASSOGBA_Jean_Paul`) ;
++6. « Relier et renommer les photos » enregistre les liaisons et produit un ZIP
++   `PHOTOS_RENOMMEES/` directement exploitable dans EducMaster.
++
++**Aucune retouche d’image** : la photo est stockée **octet pour octet** telle
++qu’elle a été téléchargée (vérifié par test). Pas de recadrage, pas de fond
++blanc, pas de compression. Les photos déjà présentes sont conservées, sauf si
++l’utilisateur coche explicitement « Remplacer les photos existantes ». Les
++élèves sans matricule sont signalés à part : leur fichier ne peut pas être
++nommé pour EducMaster.
++
++**Fichiers** : `src/components/PhotoNameLinker.tsx`,
++`src/utils/educMasterPhotos.ts` (`exportLinkedPhotosZip`),
++`src/utils/database.ts` (`educMasterPhotoLinked`).
++
++## 4. Fiches pédagogiques à portée de pouce
++
++- Sur l’**accueil**, un grand bouton ambre
++  « Fiches pédagogiques Master Soutien Pédagogique » mène directement au
++  catalogue (`/fiches-preparation`), sans passer par les modules.
++- En mode complet, la même entrée existe dans les fonctions de l’enseignant.
++- La recherche de l’accueil trouve aussi « fiches pédagogiques », « préparation »
++  ou « catalogue ».
++
++**Fichiers** : `src/components/SimpleHomeExperience.tsx`, `src/App.tsx`.
++
++## Vérifications
++
++| Contrôle | Résultat |
++| --- | --- |
++| `npx tsc --noEmit` | 0 erreur |
++| `node --test tests/*.test.mjs` | **109/109** |
++| `node tests/e2e-v80-photos.mjs` | **21/21** |
++| `node tests/e2e-ux.mjs` | 35/35 |
++| `node tests/e2e-v55.mjs` | 32/32 |
++| `npm run build:lowmem` | OK (`dist/`, `deploy/`) |
++
++Nouveaux tests :
++- `tests/pdfPipeline.test.mjs` — fabrique un **vrai PDF** (jsPDF), l’extrait avec
++  pdf.js et vérifie que les colonnes « N° »/« rang » ne produisent ni matricule
++  ni nom ;
++- `tests/rosterMatching.test.mjs` — rapprochement PDF ↔ élèves, suggestions à
++  partir du nom de fichier, conservation intacte des photos ;
++- `tests/e2e-v80-photos.mjs` — parcours réel : lien depuis la liste des élèves,
++  import de deux photos, liaison automatique puis manuelle, ZIP téléchargé,
++  vérification dans IndexedDB que l’image stockée est identique à l’original.
++
++## Inchangé (volontairement)
++
++- Codes d’abonnement MSP1, mot de passe admin et codes d’équipe : **non modifiés**.
++- Essai gratuit : **1 heure** (`TRIAL_HOURS = 1`), règle « tous les essais dès
++  maintenant » conservée.
++- La section « Importer des photos nommées » existante n’a pas été modifiée.
++
++## Publication
++
++```bash
++git pull origin main
++git am MSP-v80-modifications.patch
++git push origin main
++```
++Vercel redéploie automatiquement la branche `main`. Voir
++`COMMENT-PUBLIER-V80.txt` pour le dépôt manuel du ZIP.
+diff --git a/src/App.tsx b/src/App.tsx
+index 2b5e8d7..7b75772 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -45,6 +45,7 @@ import {
+   X,
+   FileDown,
+   Printer,
++  FileText,
+ } from 'lucide-react';
+ import { 
+   ClassData, Student, Subject, Note, EducationType, SecondaryLevel, SecondarySerie,
+@@ -354,6 +355,8 @@ function HomeScreen() {
+     { label: 'Matières', desc: 'Coefficients & bilans', to: classTarget(`/class/${firstClassId}/subjects`), icon: Edit3, color: 'bg-purple-100 text-purple-700' },
+     { label: 'Tableau des notes', desc: 'Vue d’ensemble', to: classTarget(`/class/${firstClassId}/table`), icon: FileSpreadsheet, color: 'bg-rose-100 text-rose-700' },
+     { label: 'Export Excel', desc: 'Fichier EducMaster', to: classTarget(`/class/${firstClassId}/export`), icon: Download, color: 'bg-cyan-100 text-cyan-700' },
++    /* v80 — accès direct aux fiches, sans passer par les modules. */
++    { label: 'Fiches pédagogiques', desc: 'Catalogue Master Soutien', to: '/fiches-preparation', icon: BookOpen, color: 'bg-orange-100 text-orange-700' },
+   ];
+   function classTarget(to: string) {
+     return classes.length === 0 ? '/class/new' : to;
+@@ -1722,11 +1725,19 @@ function StudentsScreen() {
+         </p>
+         <button
+           onClick={handleDownloadTemplate}
+-          className="w-full bg-gray-50 text-gray-600 py-2 rounded-lg mb-4 flex items-center justify-center gap-2 text-sm"
++          className="w-full bg-gray-50 text-gray-600 py-2 rounded-lg mb-2 flex items-center justify-center gap-2 text-sm"
+         >
+           <Download className="w-4 h-4" />
+           Télécharger un modèle Excel vierge
+         </button>
++        {/* Certains enseignants n’ont pas l’export Excel : partir du PDF de la liste. */}
++        <Link
++          to={classData ? `/liste-pdf-excel/${classData.id}` : '/liste-pdf-excel'}
++          className="mb-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-50 py-3 text-sm font-bold text-emerald-800 ring-1 ring-emerald-200"
++        >
++          <FileText className="w-4 h-4" />
++          Pas d’export Excel ? Créer l’Excel depuis le PDF de la liste
++        </Link>
+ 
+         {/* Students List */}
+         {classData.students.length === 0 ? (
+@@ -3976,6 +3987,7 @@ function AppContent({ onActivated, trialMode = false }: { onActivated?: () => vo
+       <Route path="/espace-partenariat" element={<ModuleScreen module={findModule('/espace-partenariat')!} />} />
+       <Route path="/enrolement-eleves" element={<EnrollmentScreen />} />
+       <Route path="/liste-pdf-excel" element={<StudentListPdfScreen />} />
++      <Route path="/liste-pdf-excel/:id" element={<StudentListPdfScreen />} />
+       <Route path="/enrolement-personnel" element={<StaffEnrollmentScreen />} />
+       <Route path="/class/:id/statistiques-disciplines" element={<SubjectStatisticsScreen />} />
+       <Route path="/encyclopedie" element={<KnowledgeHubScreen />} />
+diff --git a/src/components/EducMasterPhotosScreen.tsx b/src/components/EducMasterPhotosScreen.tsx
+index b9d3b9d..ba011e0 100644
+--- a/src/components/EducMasterPhotosScreen.tsx
++++ b/src/components/EducMasterPhotosScreen.tsx
+@@ -29,6 +29,11 @@ import {
+   downloadEducMasterPhoto, duplicateMatriculesInClasses, educMasterPhotoFilename,
+   exportEducMasterPhotosZip, matriculeFromPhotoFilename, photoReadiness,
+ } from '../utils/educMasterPhotos';
++import {
++  applyRosterMatch, describeRosterMatch, matchRosterToStudents,
++} from '../utils/rosterMatching';
++import { extractStudentListFromPdf } from '../utils/studentListPdf';
++import PhotoNameLinker from './PhotoNameLinker';
+ 
+ type Filter = 'all' | 'ready' | 'no-photo' | 'no-matricule';
+ 
+@@ -76,6 +81,11 @@ export default function EducMasterPhotosScreen() {
+   const nativeCameraRef = useRef<HTMLInputElement | null>(null);
+   const batchFileRef = useRef<HTMLInputElement | null>(null);
+   const [batchReport, setBatchReport] = useState<BatchReport | null>(null);
++  /* v80 — liste PDF de la classe (matricule, NOM, Prénoms ; rangs ignorés). */
++  const rosterFileRef = useRef<HTMLInputElement | null>(null);
++  const [rosterBusy, setRosterBusy] = useState(false);
++  const [rosterProgress, setRosterProgress] = useState('');
++  const [rosterNotice, setRosterNotice] = useState('');
+ 
+   const students = useMemo(
+     () => (classData ? sortStudents(classData.students) : []),
+@@ -340,6 +350,42 @@ export default function EducMasterPhotosScreen() {
+     } finally { setBusy(null); }
+   }
+ 
++  /**
++   * Importe la liste PDF de la classe pour compléter les identités.
++   * Les numéros d’ordre du PDF ne sont jamais repris (voir studentListPdf).
++   */
++  async function onRosterPdf(event: React.ChangeEvent<HTMLInputElement>) {
++    const file = event.target.files?.[0];
++    event.target.value = '';
++    if (!file || !classData) return;
++    setRosterBusy(true);
++    setRosterNotice('');
++    setRosterProgress('Lecture locale du PDF…');
++    try {
++      const extraction = await extractStudentListFromPdf(file, setRosterProgress);
++      const report = matchRosterToStudents(extraction.students, classData.students);
++      const updatedStudents = classData.students.map(student => {
++        const match = report.matches.find(item => item.student.id === student.id);
++        return match ? applyRosterMatch(student, match) : student;
++      });
++      const changed = updatedStudents.some((student, index) =>
++        student.matricule !== classData.students[index].matricule
++        || student.nom !== classData.students[index].nom
++        || student.prenoms !== classData.students[index].prenoms);
++      if (changed) {
++        await persistClass({ ...classData, students: updatedStudents }, 'Liste PDF appliquée : matricules et noms mis à jour.');
++      }
++      setRosterNotice(extraction.students.length === 0
++        ? 'Aucun élève reconnu dans ce PDF. Essayez un PDF plus net ou vérifiez qu’il s’agit bien de la liste de la classe.'
++        : `${describeRosterMatch(report)} Les photos existantes n’ont pas été modifiées.`);
++    } catch (error) {
++      setRosterNotice(error instanceof Error ? error.message : 'Lecture du PDF impossible.');
++    } finally {
++      setRosterBusy(false);
++      setRosterProgress('');
++    }
++  }
++
+   async function exportZip() {
+     if (!classData) return;
+     if (stats.ready === 0) {
+@@ -485,6 +531,52 @@ export default function EducMasterPhotosScreen() {
+           )}
+         </section>
+ 
++        {/* v80 — liste PDF : compléter matricules et noms sans numéros d’ordre */}
++        <section className="mt-4 rounded-2xl border border-emerald-200 bg-white p-4 shadow">
++          <h2 className="font-bold text-gray-900">Liste des élèves depuis un PDF</h2>
++          <p className="mt-1 text-sm text-gray-600">
++            Vous n’avez pas l’export Excel ? Importez le PDF de la liste de la classe : l’application
++            complète les <strong>matricules</strong>, les <strong>NOM</strong> (en majuscules) et les
++            <strong> Prénoms</strong>. Les <strong>numéros d’ordre</strong> (1, 2, 3…, « N° », « rang »)
++            sont ignorés et ne deviennent jamais un matricule.
++          </p>
++          <div className="mt-3 flex flex-wrap items-center gap-2">
++            <button
++              type="button"
++              data-testid="educmaster-roster-pdf"
++              onClick={() => rosterFileRef.current?.click()}
++              disabled={rosterBusy}
++              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
++            >
++              {rosterBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
++              Importer la liste PDF
++            </button>
++            <input
++              ref={rosterFileRef}
++              data-testid="educmaster-roster-input"
++              type="file"
++              accept="application/pdf,.pdf"
++              className="hidden"
++              onChange={onRosterPdf}
++            />
++            <Link to={`/liste-pdf-excel/${classData.id}`} className="text-sm font-bold text-emerald-800 underline">
++              Créer aussi le classeur Excel depuis ce PDF
++            </Link>
++          </div>
++          {rosterProgress && <p role="status" className="mt-2 rounded-lg bg-emerald-50 p-2 text-sm font-semibold text-emerald-800">{rosterProgress}</p>}
++          {rosterNotice && <p role="status" className="mt-2 rounded-lg bg-slate-50 p-2 text-sm text-slate-700">{rosterNotice}</p>}
++        </section>
++
++        <div className="mt-4">
++          <PhotoNameLinker
++            classData={classData}
++            onPersist={async (updatedStudents, message) => {
++              await persistClass({ ...classData, students: updatedStudents }, message);
++            }}
++            onStatus={message => setStatus(message)}
++          />
++        </div>
++
+         {students.length === 0 ? (
+           <section className="mt-6 rounded-2xl bg-white p-8 text-center shadow">
+             <UserRound className="mx-auto h-16 w-16 text-gray-300" />
+diff --git a/src/components/PhotoNameLinker.tsx b/src/components/PhotoNameLinker.tsx
+new file mode 100644
+index 0000000..eaf4d65
+--- /dev/null
++++ b/src/components/PhotoNameLinker.tsx
+@@ -0,0 +1,379 @@
++/**
++ * RELIER LES VISAGES AUX NOMS (v80).
++ *
++ * Une fois les photos et la liste des élèves disponibles, l’enseignant
++ * sélectionne une photo puis touche le nom de l’élève correspondant.
++ * L’application propose ensuite le nom de fichier EducMaster
++ * (`matricule_NOM_Prenom_Prenom`) et renomme les photos dans un ZIP.
++ *
++ * RÈGLE IMPORTANTE : les photos importées ici ne sont PAS retouchées
++ * (aucun recadrage, aucun fond blanc). Les photos déjà présentes dans la
++ * fiche élève ne sont jamais remplacées sans une case explicite.
++ */
++import { useMemo, useRef, useState } from 'react';
++import {
++  AlertTriangle, CheckCircle2, ImagePlus, Link2, Loader2, Search, Unlink,
++} from 'lucide-react';
++import type { ClassData, Student } from '../utils/database';
++import { fileToDataUrl } from '../utils/scanner';
++import { educMasterPhotoFilename, exportLinkedPhotosZip } from '../utils/educMasterPhotos';
++import { personKey, suggestStudentForPhotoFile } from '../utils/rosterMatching';
++
++interface QueuedPhoto {
++  id: string;
++  fileName: string;
++  dataUrl: string;
++  studentId: string | null;
++  suggested: boolean;
++}
++
++export default function PhotoNameLinker({
++  classData,
++  onPersist,
++  onStatus,
++}: {
++  classData: ClassData;
++  onPersist: (students: Student[], message: string) => Promise<void>;
++  onStatus: (message: string) => void;
++}) {
++  const fileRef = useRef<HTMLInputElement | null>(null);
++  const [photos, setPhotos] = useState<QueuedPhoto[]>([]);
++  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
++  const [search, setSearch] = useState('');
++  const [busy, setBusy] = useState(false);
++  const [replaceExisting, setReplaceExisting] = useState(false);
++
++  const students = useMemo(
++    () => [...classData.students].sort((a, b) =>
++      `${a.nom} ${a.prenoms}`.localeCompare(`${b.nom} ${b.prenoms}`, 'fr', { sensitivity: 'base' })),
++    [classData.students],
++  );
++  const byId = useMemo(() => new Map(students.map(student => [student.id, student])), [students]);
++  const assignedByStudent = useMemo(() => {
++    const map = new Map<string, QueuedPhoto>();
++    for (const photo of photos) if (photo.studentId) map.set(photo.studentId, photo);
++    return map;
++  }, [photos]);
++
++  const filteredStudents = useMemo(() => {
++    const key = personKey(search);
++    if (!key) return students;
++    return students.filter(student =>
++      personKey(`${student.nom} ${student.prenoms} ${student.matricule}`).includes(key));
++  }, [students, search]);
++
++  const selectedPhoto = photos.find(photo => photo.id === selectedPhotoId) || null;
++  const selectedStudent = selectedPhoto?.studentId ? byId.get(selectedPhoto.studentId) || null : null;
++
++  async function addPhotos(files: File[]) {
++    if (!files.length) return;
++    setBusy(true);
++    try {
++      const added: QueuedPhoto[] = [];
++      for (const file of files) {
++        if (!file.type.startsWith('image/')) continue;
++        const dataUrl = await fileToDataUrl(file);
++        const suggestion = suggestStudentForPhotoFile(file.name, students);
++        added.push({
++          id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
++          fileName: file.name,
++          dataUrl,
++          // Une suggestion ne s’applique que si l’élève n’a pas déjà une photo liée.
++          studentId: suggestion && !assignedByStudent.has(suggestion.id) ? suggestion.id : null,
++          suggested: Boolean(suggestion),
++        });
++      }
++      if (!added.length) {
++        onStatus('Aucune image lisible : choisissez des fichiers JPG, PNG ou WEBP.');
++        return;
++      }
++      setPhotos(current => [...current, ...added]);
++      setSelectedPhotoId(current => current || added[0].id);
++      const suggested = added.filter(photo => photo.studentId).length;
++      onStatus(suggested
++        ? `${added.length} photo(s) ajoutée(s). ${suggested} nom(s) proposé(s) automatiquement : vérifiez chaque visage.`
++        : `${added.length} photo(s) ajoutée(s). Reliez maintenant chaque visage à un nom.`);
++    } catch (error) {
++      onStatus(error instanceof Error ? error.message : 'Lecture des photos impossible.');
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  function assign(studentId: string) {
++    if (!selectedPhotoId) return;
++    setPhotos(current => {
++      // Un élève ne peut recevoir qu’une photo : l’ancienne liaison est libérée.
++      const cleaned = current.map(photo =>
++        photo.id !== selectedPhotoId && photo.studentId === studentId
++          ? { ...photo, studentId: null }
++          : photo);
++      const next = cleaned.map(photo =>
++        photo.id === selectedPhotoId ? { ...photo, studentId, suggested: false } : photo);
++      const nextUnassigned = next.find(photo => !photo.studentId);
++      setSelectedPhotoId(nextUnassigned?.id || selectedPhotoId);
++      return next;
++    });
++  }
++
++  function unassign(photoId: string) {
++    setPhotos(current => current.map(photo =>
++      photo.id === photoId ? { ...photo, studentId: null, suggested: false } : photo));
++  }
++
++  async function saveAndRename() {
++    const linked = photos.filter(photo => photo.studentId);
++    if (!linked.length) {
++      onStatus('Reliez au moins une photo à un élève avant d’enregistrer.');
++      return;
++    }
++    const missingMatricule = linked.filter(photo => !(byId.get(photo.studentId || '')?.matricule || '').trim());
++    if (missingMatricule.length) {
++      onStatus(`Importez d’abord la liste PDF : ${missingMatricule.length} élève(s) relié(s) n’ont pas encore de matricule. Les photos seront tout de même enregistrées.`);
++    }
++    setBusy(true);
++    try {
++      let skippedExisting = 0;
++      const updates = new Map<string, Student>();
++      for (const photo of linked) {
++        const student = byId.get(photo.studentId || '');
++        if (!student) continue;
++        // Photo déjà téléchargée dans la fiche : jamais remplacée sans accord.
++        if (student.photoUrl && !replaceExisting) {
++          skippedExisting++;
++          continue;
++        }
++        updates.set(student.id, {
++          ...student,
++          photoUrl: photo.dataUrl,
++          educMasterPhotoLinked: true,
++          educMasterPhotoWhiteBackground: false,
++          educMasterPhotoPreparedAt: student.educMasterPhotoPreparedAt,
++        });
++      }
++
++      const updatedStudents = classData.students.map(student => updates.get(student.id) || student);
++      if (updates.size > 0) {
++        await onPersist(
++          updatedStudents,
++          `${updates.size} photo(s) reliée(s) à un nom, sans retouche.`,
++        );
++      }
++
++      const entries = linked
++        .map(photo => {
++          const student = byId.get(photo.studentId || '');
++          if (!student) return null;
++          const saved = updates.get(student.id) || student;
++          return { student: saved, dataUrl: photo.dataUrl };
++        })
++        .filter((entry): entry is { student: Student; dataUrl: string } => Boolean(entry));
++
++      const result = await exportLinkedPhotosZip(entries, classData);
++      const parts = [`${result.included} photo(s) renommée(s) et téléchargée(s)`];
++      if (skippedExisting) parts.push(`${skippedExisting} photo(s) déjà présente(s) conservée(s)`);
++      if (result.skipped.length) parts.push(`${result.skipped.length} photo(s) sans matricule dans le ZIP`);
++      onStatus(`${parts.join(' · ')}.`);
++    } catch (error) {
++      onStatus(error instanceof Error ? error.message : 'Enregistrement des photos impossible.');
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <section className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm" data-testid="relier-visages">
++      <div className="flex items-start gap-3">
++        <div className="rounded-xl bg-emerald-100 p-2 text-emerald-700"><Link2 className="h-5 w-5" /></div>
++        <div>
++          <h2 className="font-bold text-gray-900">Relier les visages aux noms</h2>
++          <p className="mt-1 text-sm text-gray-600">
++            Importez les photos déjà téléchargées puis touchez le nom de l’élève sur chaque photo.
++            L’application renomme ensuite chaque fichier <strong>matricule_NOM_Prenom_Prenom</strong>.
++          </p>
++          <p className="mt-1 text-xs text-emerald-800">
++            Les images sont conservées telles quelles : aucun recadrage, aucun fond blanc, et les photos
++            déjà présentes dans une fiche ne sont pas remplacées sans votre accord.
++          </p>
++        </div>
++      </div>
++
++      <div className="mt-4 flex flex-wrap gap-2">
++        <button
++          type="button"
++          onClick={() => fileRef.current?.click()}
++          disabled={busy}
++          className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
++        >
++          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
++          Importer des photos
++        </button>
++        <input
++          ref={fileRef}
++          type="file"
++          accept="image/*"
++          multiple
++          className="hidden"
++          onChange={event => {
++            const files = [...(event.target.files || [])];
++            event.target.value = '';
++            void addPhotos(files);
++          }}
++        />
++        {photos.length > 0 && (
++          <button
++            type="button"
++            onClick={() => { setPhotos([]); setSelectedPhotoId(null); }}
++            className="rounded-xl bg-slate-100 px-3 py-3 text-sm font-semibold text-slate-700"
++          >
++            Vider la file ({photos.length})
++          </button>
++        )}
++      </div>
++
++      {photos.length === 0 ? (
++        <p className="mt-4 rounded-xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
++          Aucune photo en attente. Vous pouvez importer plusieurs fichiers d’un coup.
++        </p>
++      ) : (
++        <div className="mt-4 grid gap-4 lg:grid-cols-2">
++          <div>
++            <p className="text-xs font-bold uppercase text-slate-500">Photos à relier</p>
++            <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
++              {photos.map(photo => {
++                const student = photo.studentId ? byId.get(photo.studentId) : null;
++                return (
++                  <button
++                    type="button"
++                    key={photo.id}
++                    onClick={() => setSelectedPhotoId(photo.id)}
++                    className={`relative overflow-hidden rounded-xl border-2 ${selectedPhotoId === photo.id ? 'border-emerald-600' : 'border-transparent'} bg-slate-100`}
++                    aria-label={`Photo ${photo.fileName}${student ? ` reliée à ${student.nom} ${student.prenoms}` : ' non reliée'}`}
++                  >
++                    <img src={photo.dataUrl} alt="" className="h-24 w-full object-cover" />
++                    <span className={`absolute inset-x-0 bottom-0 truncate px-1 py-0.5 text-[10px] font-bold ${student ? 'bg-emerald-700 text-white' : 'bg-amber-500 text-white'}`}>
++                      {student ? `${student.nom} ${student.prenoms}` : 'À relier'}
++                    </span>
++                  </button>
++                );
++              })}
++            </div>
++
++            {selectedPhoto && (
++              <div className="mt-3 rounded-xl bg-slate-50 p-3">
++                <div className="flex items-start gap-3">
++                  <img src={selectedPhoto.dataUrl} alt="" className="h-24 w-20 rounded-lg object-cover" />
++                  <div className="min-w-0 flex-1">
++                    <p className="truncate text-xs text-slate-500">{selectedPhoto.fileName}</p>
++                    {selectedStudent ? (
++                      <>
++                        <p className="mt-1 font-bold text-slate-900">{selectedStudent.nom} {selectedStudent.prenoms}</p>
++                        <p className="text-xs text-slate-600">Fichier : {educMasterPhotoFilename(selectedStudent)}</p>
++                        {!(selectedStudent.matricule || '').trim() && (
++                          <p className="mt-1 text-xs font-semibold text-amber-700">
++                            Matricule manquant : importez la liste PDF avant le renommage.
++                          </p>
++                        )}
++                        <button
++                          type="button"
++                          onClick={() => unassign(selectedPhoto.id)}
++                          className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-red-600"
++                        >
++                          <Unlink className="h-3.5 w-3.5" /> Délier cette photo
++                        </button>
++                      </>
++                    ) : (
++                      <p className="mt-1 text-sm font-semibold text-amber-700">Choisissez l’élève ci-contre.</p>
++                    )}
++                  </div>
++                </div>
++              </div>
++            )}
++          </div>
++
++          <div>
++            <label className="block text-xs font-bold uppercase text-slate-500" htmlFor="photo-link-search">
++              Élève correspondant
++            </label>
++            <span className="relative mt-2 block">
++              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
++              <input
++                id="photo-link-search"
++                value={search}
++                onChange={event => setSearch(event.target.value)}
++                placeholder="Rechercher un nom, un prénom, un matricule…"
++                className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3 text-sm"
++              />
++            </span>
++            {filteredStudents.length === 0 ? (
++              <p className="mt-3 text-sm text-slate-500">Aucun élève ne correspond à cette recherche.</p>
++            ) : (
++              <ul className="mt-2 max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
++                {filteredStudents.map(student => {
++                  const linkedHere = assignedByStudent.get(student.id);
++                  const isSelected = selectedPhoto?.studentId === student.id;
++                  return (
++                    <li key={student.id}>
++                      <button
++                        type="button"
++                        onClick={() => assign(student.id)}
++                        className={`flex w-full items-center justify-between gap-2 p-2.5 text-left text-sm ${isSelected ? 'bg-emerald-50' : 'bg-white hover:bg-slate-50'}`}
++                      >
++                        <span className="min-w-0">
++                          <span className="block truncate font-semibold text-slate-800">{student.nom} {student.prenoms}</span>
++                          <span className="block truncate text-xs text-slate-500">
++                            {student.matricule || 'Sans matricule'}
++                            {student.photoUrl ? ' · photo déjà présente (conservée)' : ''}
++                          </span>
++                        </span>
++                        {isSelected ? (
++                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
++                        ) : linkedHere ? (
++                          <span className="shrink-0 text-[10px] font-bold uppercase text-amber-600">autre photo</span>
++                        ) : null}
++                      </button>
++                    </li>
++                  );
++                })}
++              </ul>
++            )}
++            <p className="mt-2 text-xs text-slate-500">
++              {photos.filter(photo => photo.studentId).length}/{photos.length} photo(s) reliée(s).
++            </p>
++          </div>
++        </div>
++      )}
++
++      {photos.length > 0 && (
++        <div className="mt-4 space-y-3">
++          <label className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
++            <input
++              type="checkbox"
++              checked={replaceExisting}
++              onChange={event => setReplaceExisting(event.target.checked)}
++              className="mt-0.5"
++            />
++            <span>
++              Remplacer aussi les photos déjà téléchargées dans la fiche élève.
++              <span className="block text-xs">Laissez décoché pour les conserver intactes.</span>
++            </span>
++          </label>
++          <div className="flex flex-wrap items-center gap-2">
++            <button
++              type="button"
++              onClick={() => void saveAndRename()}
++              disabled={busy || photos.every(photo => !photo.studentId)}
++              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
++            >
++              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
++              Relier et renommer les photos
++            </button>
++            <span className="inline-flex items-center gap-1 text-xs text-slate-500">
++              <AlertTriangle className="h-3.5 w-3.5" /> Le ZIP utilise le matricule et le NOM en majuscules.
++            </span>
++          </div>
++        </div>
++      )}
++    </section>
++  );
++}
+diff --git a/src/components/SimpleHomeExperience.tsx b/src/components/SimpleHomeExperience.tsx
+index faa0e77..d024a75 100644
+--- a/src/components/SimpleHomeExperience.tsx
++++ b/src/components/SimpleHomeExperience.tsx
+@@ -108,6 +108,13 @@ export default function SimpleHomeExperience({
+       keywords: 'bulletin bulletins imprimer résultats trimestre',
+       icon: FileText,
+     },
++    {
++      title: 'Fiches pédagogiques',
++      description: 'Catalogue et fiches de préparation Master Soutien Pédagogique.',
++      path: '/fiches-preparation',
++      keywords: 'fiches pédagogiques préparation prépa catalogue ressources cours',
++      icon: BookOpen,
++    },
+     {
+       title: 'Créer une copie de sauvegarde',
+       description: 'Télécharger une copie de vos données sur cet appareil.',
+@@ -385,6 +392,18 @@ export default function SimpleHomeExperience({
+           </div>
+         </section>
+ 
++        <Link
++          to="/fiches-preparation"
++          className="flex min-h-16 items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 font-black text-amber-950 shadow-sm hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
++        >
++          <BookOpen className="h-7 w-7 shrink-0 text-amber-700" aria-hidden="true" />
++          <span className="min-w-0 flex-1">
++            Fiches pédagogiques Master Soutien Pédagogique
++            <span className="mt-0.5 block text-sm font-semibold text-amber-900">Catalogue et fiches de préparation, à portée de pouce.</span>
++          </span>
++          <ArrowRight className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
++        </Link>
++
+         <div className="grid gap-3 sm:grid-cols-2">
+           <Link to="/guide/manuel" className="inline-flex min-h-14 items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 font-bold text-slate-800 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-700">
+             <BookOpen className="h-6 w-6 text-emerald-700" aria-hidden="true" /> Lire le manuel pas à pas
+diff --git a/src/components/StudentListPdfScreen.tsx b/src/components/StudentListPdfScreen.tsx
+index 366ca0e..47899a6 100644
+--- a/src/components/StudentListPdfScreen.tsx
++++ b/src/components/StudentListPdfScreen.tsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+ import { ArrowLeft, FileText, FileSpreadsheet, Plus, Trash2, Upload, Download, AlertTriangle, CheckCircle2 } from 'lucide-react';
++import { useParams } from 'react-router-dom';
+ import { useSmartBack } from '../utils/useSmartBack';
+ import {
+   generateId, getAllClasses, getDefaultSubjectsForLevel, getDefaultSubjectsForPrescolaire,
+@@ -31,6 +32,7 @@ function newDraft(): StudentListDraft {
+ }
+ 
+ export default function StudentListPdfScreen() {
++  const { id: routeClassId } = useParams();
+   const goBack = useSmartBack();
+   const inputRef = useRef<HTMLInputElement>(null);
+   const [classes, setClasses] = useState<ClassData[]>([]);
+@@ -53,13 +55,17 @@ export default function StudentListPdfScreen() {
+     getAllClasses().then(list => {
+       if (!alive) return;
+       setClasses(list);
+-      if (list.length) {
+-        setClassId(list[0].id);
+-        setSchool(list[0].school || '');
++      // Ouverture depuis une classe précise (bouton « Excel depuis le PDF »).
++      const requested = routeClassId ? list.find(item => item.id === routeClassId) : null;
++      const chosen = requested || list[0];
++      if (chosen) {
++        setClassId(chosen.id);
++        setSchool(chosen.school || '');
++        setMode('existing');
+       } else setMode('new');
+     }).catch(() => setMode('new'));
+     return () => { alive = false; };
+-  }, []);
++  }, [routeClassId]);
+ 
+   const selectedClass = classes.find(item => item.id === classId) || null;
+   const activeLevel = mode === 'existing' && selectedClass ? selectedClass.level : level;
+@@ -140,7 +146,9 @@ export default function StudentListPdfScreen() {
+   }
+ 
+   function updateStudent(id: string, field: keyof Pick<StudentListDraft, 'matricule' | 'nom' | 'prenoms'>, value: string) {
+-    setStudents(current => current.map(student => student.id === id ? { ...student, [field]: value } : student));
++    // Le NOM est conservé en majuscules, comme sur la liste officielle.
++    const cleanValue = field === 'nom' ? value.toLocaleUpperCase('fr-FR') : value;
++    setStudents(current => current.map(student => student.id === id ? { ...student, [field]: cleanValue } : student));
+   }
+ 
+   async function exportExcel() {
+@@ -241,6 +249,10 @@ export default function StudentListPdfScreen() {
+         <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 space-y-3">
+           <h2 className="font-bold text-slate-900">2. Importer la liste PDF</h2>
+           <p className="text-sm text-slate-600">Importez de préférence un PDF par classe. Les PDF avec texte sélectionnable sont lus directement; les scans et photos de pages passent par l’OCR français local. Taille maximale : 30 Mo et 60 pages.</p>
++          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
++            <p className="font-bold">Aucun export Excel disponible ? C’est prévu.</p>
++            <p className="mt-1">Partez du PDF de la liste de votre classe : l’application reprend uniquement le <strong>matricule</strong>, le <strong>NOM</strong> (en majuscules) et les <strong>Prénoms</strong>. Les <strong>numéros d’ordre</strong> (1, 2, 3…, « N° », « rang ») ne sont jamais importés et ne deviennent jamais un matricule ni une partie du nom.</p>
++          </div>
+           <div className="flex flex-wrap gap-2">
+             <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"><Upload className="h-4 w-4" />{pdfName ? 'Choisir un autre PDF' : 'Choisir un PDF'}</button>
+             <input ref={inputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handlePdf} />
+@@ -261,10 +273,10 @@ export default function StudentListPdfScreen() {
+           {students.length === 0 ? <p className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-sm text-slate-500">Aucun élève dans l’aperçu. Importez un PDF ou ajoutez une ligne.</p> : (
+             <div className="overflow-x-auto rounded-xl border border-slate-200">
+               <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+-                <thead className="bg-slate-100 text-xs uppercase text-slate-600"><tr><th className="p-2">Matricule</th><th className="p-2">Nom</th><th className="p-2">Prénoms</th><th className="p-2">Ligne extraite</th><th className="p-2">Action</th></tr></thead>
++                <thead className="bg-slate-100 text-xs uppercase text-slate-600"><tr><th className="p-2">Matricule</th><th className="p-2">Nom (majuscules)</th><th className="p-2">Prénoms</th><th className="p-2">Ligne extraite</th><th className="p-2">Action</th></tr></thead>
+                 <tbody>{students.map((student, index) => <tr key={student.id} className="border-t border-slate-100">
+                   <td className="p-2"><input aria-label={`Matricule élève ${index + 1}`} value={student.matricule} onChange={event => updateStudent(student.id, 'matricule', event.target.value)} className="w-28 rounded-lg border border-slate-200 p-2 text-xs" /></td>
+-                  <td className="p-2"><input aria-label={`Nom élève ${index + 1}`} value={student.nom} onChange={event => updateStudent(student.id, 'nom', event.target.value)} className="w-40 rounded-lg border border-slate-200 p-2 text-xs" /></td>
++                  <td className="p-2"><input aria-label={`Nom élève ${index + 1}`} value={student.nom} onChange={event => updateStudent(student.id, 'nom', event.target.value)} className="w-40 rounded-lg border border-slate-200 p-2 text-xs uppercase" /></td>
+                   <td className="p-2"><input aria-label={`Prénoms élève ${index + 1}`} value={student.prenoms} onChange={event => updateStudent(student.id, 'prenoms', event.target.value)} className="w-44 rounded-lg border border-slate-200 p-2 text-xs" /></td>
+                   <td className="max-w-[220px] truncate p-2 text-xs text-slate-500" title={student.rawLine}>{student.rawLine}</td>
+                   <td className="p-2"><button type="button" onClick={() => setStudents(current => current.filter(item => item.id !== student.id))} aria-label={`Supprimer ligne ${index + 1}`} className="rounded-lg bg-red-50 p-2 text-red-600"><Trash2 className="h-4 w-4" /></button></td>
+@@ -272,7 +284,7 @@ export default function StudentListPdfScreen() {
+               </table>
+             </div>
+           )}
+-          <p className="text-xs text-slate-500">L’import PDF ne modifie pas automatiquement les classes ni les dossiers élèves enregistrés dans l’application.</p>
++          <p className="text-xs text-slate-500">L’import PDF ne modifie pas automatiquement les classes ni les dossiers élèves enregistrés dans l’application. Les numéros d’ordre restent hors du classeur : le matricule vient de la colonne « Matricule » ou d’un code reconnu (M00421, 001234…).</p>
+           <button type="button" onClick={exportExcel} disabled={busy || students.filter(student => student.nom.trim() || student.prenoms.trim()).length === 0} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-4 text-sm font-bold text-white disabled:opacity-50"><FileSpreadsheet className="h-5 w-5" />{busy ? 'Traitement…' : 'Créer / télécharger le classeur Excel' }<Download className="h-4 w-4" /></button>
+         </section>
+       </main>
+diff --git a/src/utils/database.ts b/src/utils/database.ts
+index cf791c8..78bafe8 100644
+--- a/src/utils/database.ts
++++ b/src/utils/database.ts
+@@ -11,6 +11,8 @@ export interface Student {
+   /** v67 — traçabilité de la photo d’identité préparée pour EducMaster. */
+   educMasterPhotoPreparedAt?: number;
+   educMasterPhotoWhiteBackground?: boolean;
++  /** v80 — photo simplement reliée à un nom, conservée sans retouche. */
++  educMasterPhotoLinked?: boolean;
+   weightKg?: number;
+   heightCm?: number;
+   createdAt: number;
+diff --git a/src/utils/educMasterPhotos.ts b/src/utils/educMasterPhotos.ts
+index 4a144a9..4bd98c2 100644
+--- a/src/utils/educMasterPhotos.ts
++++ b/src/utils/educMasterPhotos.ts
+@@ -184,3 +184,67 @@ export function matriculeFromPhotoFilename(filename: string): string {
+   const base = (filename || '').replace(/\.[^.]+$/, '');
+   return (base.split('_')[0] || '').trim();
+ }
++
++/**
++ * EXPORT DES PHOTOS RELIÉES À UN NOM (v80).
++ *
++ * L’enseignant importe des photos déjà téléchargées (aucune retouche : les
++ * pixels sont conservés tels quels) puis les relie à un élève. Ce ZIP les
++ * renomme au format EducMaster `matricule_NOM_Prenom_Prenom`. Les élèves sans
++ * matricule sont signalés : EducMaster exige un matricule dans le nom.
++ */
++export interface LinkedPhotoEntry {
++  student: Student;
++  dataUrl: string;
++}
++
++export interface LinkedPhotosZipResult {
++  included: number;
++  filename: string;
++  skipped: { student: Student; reason: string }[];
++}
++
++export async function exportLinkedPhotosZip(
++  entries: LinkedPhotoEntry[],
++  classData: Pick<ClassData, 'school' | 'name'>,
++): Promise<LinkedPhotosZipResult> {
++  const zip = new JSZip();
++  const folder = zip.folder('PHOTOS_RENOMMEES') || zip;
++  const skipped: LinkedPhotosZipResult['skipped'] = [];
++  const used = new Set<string>();
++  let included = 0;
++
++  for (const entry of entries) {
++    const matricule = (entry.student.matricule || '').trim();
++    if (!matricule) {
++      skipped.push({ student: entry.student, reason: 'Matricule manquant : importez d’abord la liste PDF.' });
++      continue;
++    }
++    const filename = educMasterPhotoFilename(entry.student);
++    if (used.has(filename)) {
++      skipped.push({ student: entry.student, reason: 'Nom de fichier déjà utilisé (matricule en double).' });
++      continue;
++    }
++    used.add(filename);
++    folder.file(filename, dataUrlToBlob(entry.dataUrl));
++    included++;
++  }
++
++  zip.file('LISEZ-MOI_RENOMMAGE.txt', [
++    'PHOTOS RELIÉES AUX NOMS — MASTER SOUTIEN PÉDAGOGIQUE',
++    '===================================================',
++    '',
++    `École : ${classData.school || '—'}`,
++    `Classe : ${classData.name || '—'}`,
++    `Photos renommées : ${included}`,
++    '',
++    'Les photos ont été conservées telles quelles : aucune retouche, aucun',
++    'recadrage et aucun fond blanc ne sont appliqués à l’import.',
++    'Nom imposé par EducMaster : matricule_NOM_Prenom_Prenom',
++  ].join('\n'));
++
++  const filename = `PHOTOS_RENOMMEES_${safeZipBase(classData.school || 'ECOLE')}_${safeZipBase(classData.name || 'CLASSE')}.zip`;
++  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
++  downloadBlob(blob, filename);
++  return { included, filename, skipped };
++}
+diff --git a/src/utils/rosterMatching.ts b/src/utils/rosterMatching.ts
+new file mode 100644
+index 0000000..291b972
+--- /dev/null
++++ b/src/utils/rosterMatching.ts
+@@ -0,0 +1,169 @@
++/**
++ * RAPPROCHEMENT LISTE PDF ↔ ÉLÈVES DE L’APPLICATION (v80).
++ *
++ * Les listes officielles contiennent souvent un numéro d’ordre (1, 2, 3…,
++ * « N° », « rang »). Ce numéro ne doit JAMAIS être lu comme un matricule ni
++ * comme une partie du nom : les seules données reprises sont le matricule,
++ * le NOM (en majuscules) et les Prénoms, exactement comme sur la liste.
++ */
++import type { ClassData, Student } from './database';
++import { normalizeRosterNom, normalizeRosterPrenoms, type StudentListDraft } from './studentListPdf';
++
++/** Clé de comparaison insensible à la casse, aux accents et aux séparateurs. */
++export function personKey(value: string): string {
++  return (value || '')
++    .toLocaleLowerCase('fr-FR')
++    .normalize('NFD')
++    .replace(/[\u0300-\u036f]/g, '')
++    .replace(/[^a-z0-9]+/g, ' ')
++    .trim();
++}
++
++export function studentKey(student: Pick<Student, 'nom' | 'prenoms'>): string {
++  return personKey(`${student.nom} ${student.prenoms}`);
++}
++
++export interface RosterMatch {
++  draft: StudentListDraft;
++  student: Student;
++  /** true si le rapprochement s’est fait sur le matricule, false sur le nom. */
++  byMatricule: boolean;
++  /** Champs qui seront réellement modifiés. */
++  changes: { matricule?: string; nom?: string; prenoms?: string };
++}
++
++export interface RosterMatchReport {
++  matches: RosterMatch[];
++  unmatchedDrafts: StudentListDraft[];
++  unmatchedStudents: Student[];
++}
++
++/**
++ * Rapproche les élèves du PDF de ceux déjà enregistrés dans la classe.
++ * Le matricule prime ; à défaut, le NOM + Prénoms (accents et casse ignorés).
++ * Aucun élève n’est créé ici : la liste PDF sert uniquement à compléter les
++ * identités manquantes (notamment le matricule EducMaster).
++ */
++export function matchRosterToStudents(
++  drafts: StudentListDraft[],
++  students: Student[],
++): RosterMatchReport {
++  const byMatricule = new Map<string, Student>();
++  const byName = new Map<string, Student>();
++  for (const student of students) {
++    const matricule = (student.matricule || '').trim().toLocaleLowerCase('fr-FR');
++    if (matricule) byMatricule.set(matricule, student);
++    const key = studentKey(student);
++    if (key) byName.set(key, student);
++  }
++
++  const used = new Set<string>();
++  const matches: RosterMatch[] = [];
++  const unmatchedDrafts: StudentListDraft[] = [];
++
++  for (const draft of drafts) {
++    const matricule = (draft.matricule || '').trim();
++    let student = matricule ? byMatricule.get(matricule.toLocaleLowerCase('fr-FR')) : undefined;
++    const byMatriculeHit = Boolean(student);
++    if (!student) {
++      const key = personKey(`${draft.nom} ${draft.prenoms}`);
++      // Deuxième chance : NOM + premier prénom seulement (les listes
++      // abrègent parfois les prénoms composés).
++      const firstPrenom = personKey((draft.prenoms || '').split(/\s+/)[0] || '');
++      const keyShort = personKey(`${draft.nom} ${firstPrenom}`);
++      student = byName.get(key) || (keyShort ? byName.get(keyShort) : undefined);
++    }
++    if (!student || used.has(student.id)) {
++      unmatchedDrafts.push(draft);
++      continue;
++    }
++    used.add(student.id);
++
++    const changes: RosterMatch['changes'] = {};
++    if (matricule && !(student.matricule || '').trim()) changes.matricule = matricule;
++    const nom = normalizeRosterNom(draft.nom);
++    if (nom && nom !== (student.nom || '').trim()) changes.nom = nom;
++    const prenoms = normalizeRosterPrenoms(draft.prenoms);
++    if (prenoms && !(student.prenoms || '').trim()) changes.prenoms = prenoms;
++
++    matches.push({ draft, student, byMatricule: byMatriculeHit, changes });
++  }
++
++  const matchedIds = new Set(matches.map(match => match.student.id));
++  return {
++    matches,
++    unmatchedDrafts,
++    unmatchedStudents: students.filter(student => !matchedIds.has(student.id)),
++  };
++}
++
++/** Applique les changements d’un rapprochement à un élève (sans toucher aux photos). */
++export function applyRosterMatch(student: Student, match: RosterMatch): Student {
++  return { ...student, ...match.changes };
++}
++
++/**
++ * Suggestion de rapprochement visage ↔ nom à partir du nom du fichier photo
++ * (`Mariam.jpg`, `KOFFI_Jean_Paul.png`, `001234_...`). Retourne null si rien
++ * de fiable : l’enseignant garde alors la main.
++ */
++export function suggestStudentForPhotoFile(
++  fileName: string,
++  students: Student[],
++): Student | null {
++  const base = (fileName || '').replace(/\.[^.]+$/, '');
++  if (!base) return null;
++
++  // 1. Un matricule présent dans le nom du fichier.
++  const tokens = base.split(/[_\-\s]+/).filter(Boolean);
++  for (const token of tokens) {
++    if (!/\d/.test(token)) continue;
++    const found = students.find(student => (student.matricule || '').trim() &&
++      personKey(student.matricule) === personKey(token));
++    if (found) return found;
++  }
++
++  // 2. Tous les mots du NOM et des Prénoms présents dans le fichier.
++  const fileKey = personKey(base);
++  if (fileKey.length < 3) return null;
++  let best: { student: Student; score: number } | null = null;
++  for (const student of students) {
++    const nomKey = personKey(student.nom);
++    const prenomsKey = personKey(student.prenoms);
++    if (!nomKey) continue;
++    const nomHit = fileKey.includes(nomKey);
++    const prenomsParts = prenomsKey.split(' ').filter(part => part.length > 1);
++    const prenomsHits = prenomsParts.filter(part => fileKey.includes(part)).length;
++    if (!nomHit && prenomsHits === 0) continue;
++    const score = (nomHit ? 2 : 0) + prenomsHits;
++    if (!best || score > best.score) best = { student, score };
++  }
++  return best && best.score >= 2 ? best.student : null;
++}
++
++/** Rapport lisible pour l’écran après import du PDF. */
++export function describeRosterMatch(report: RosterMatchReport): string {
++  const completed = report.matches.filter(match => Object.keys(match.changes).length > 0).length;
++  const parts = [
++    `${report.matches.length} élève(s) rapproché(s) du PDF`,
++    `${completed} fiche(s) complétée(s)`,
++  ];
++  if (report.unmatchedDrafts.length) {
++    parts.push(`${report.unmatchedDrafts.length} ligne(s) du PDF sans correspondance`);
++  }
++  if (report.unmatchedStudents.length) {
++    parts.push(`${report.unmatchedStudents.length} élève(s) de la classe absent(s) du PDF`);
++  }
++  return `${parts.join(' · ')}.`;
++}
++
++/** Utilitaire pour les écrans : noms affichés en majuscules + prénoms nettoyés. */
++export function normalizeIdentity<T extends { nom: string; prenoms: string }>(value: T): T {
++  return {
++    ...value,
++    nom: normalizeRosterNom(value.nom),
++    prenoms: normalizeRosterPrenoms(value.prenoms),
++  };
++}
++
++export type { ClassData };
+diff --git a/src/utils/studentListPdf.ts b/src/utils/studentListPdf.ts
+index c89a1d0..d3fd8b0 100644
+--- a/src/utils/studentListPdf.ts
++++ b/src/utils/studentListPdf.ts
+@@ -43,6 +43,37 @@ function cleanText(value: string): string {
+   return (value || '').replace(/[|¦]/g, ' ').replace(/\s+/g, ' ').trim();
+ }
+ 
++/** Le NOM est toujours conservé en majuscules, comme sur les listes officielles. */
++export function normalizeRosterNom(value: string): string {
++  return cleanText(value).toLocaleUpperCase('fr-FR');
++}
++
++/** Les Prénoms gardent leur casse d’origine, sans espaces superflus. */
++export function normalizeRosterPrenoms(value: string): string {
++  return cleanText(value);
++}
++
++/**
++ * Vrai pour un numéro d’ordre isolé : 1, 01, 1., 1), (1), 1er, 1ère,
++ * « N° 1 », « N°1 », « no 1 », « numéro 1 ».
++ * Ces valeurs ne sont JAMAIS un matricule ni un nom.
++ */
++export function isOrderNumberToken(raw: string): boolean {
++  const value = cleanText(raw).toLocaleLowerCase('fr-FR').replace(/\s+/g, ' ');
++  if (!value) return false;
++  if (/^\d{4,}$/.test(value)) return false; // un vrai matricule numérique long
++  return /^(?:(?:n\s*[°ºo]?|no|num(?:éro|ero)?)\s*)?\(?\s*\d{1,3}\s*\)?\s*(?:er|ère|eme|ème|e)?\s*[.)\-:]?$/.test(value);
++}
++
++/** Vrai si le texte peut être un matricule (chiffres, lettres, tirets, barres). */
++export function looksLikeMatricule(raw: string): boolean {
++  const value = cleanText(raw).replace(/^(matricule|matric|identifiant)\s*:?\s*/i, '');
++  if (!value || isOrderNumberToken(value)) return false;
++  if (/^[\p{L}]{2,}$/u.test(value)) return false;      // un mot : c’est un nom
++  if (!/\d/.test(value)) return false;                  // un matricule contient un chiffre
++  return /^[\p{L}\d][\p{L}\d._/\- ]{2,}$/u.test(value);
++}
++
+ function fieldForHeader(value: string): HeaderColumn['field'] | null {
+   const normalized = fold(value);
+   if (!normalized) return null;
+@@ -123,13 +154,16 @@ function parseMappedRow(tokens: PdfRosterToken[], headers: HeaderColumn[]): Omit
+   }
+   nom = nom.replace(/^(nom|noms)\s*:?\s*/i, '').trim();
+   prenoms = prenoms.replace(/^(pr[eé]noms?)\s*:?\s*/i, '').trim();
+-  const matricule = join('matricule').replace(/^(matricule|matric)\s*:?\s*/i, '').trim();
++  let matricule = join('matricule').replace(/^(matricule|matric)\s*:?\s*/i, '').trim();
++  // Une colonne « N° / Rang » ne doit jamais fournir un matricule.
++  if (matricule && (isOrderNumberToken(matricule) || !looksLikeMatricule(matricule))) matricule = '';
+   const sexeText = fold(join('sexe'));
+   const sexe: StudentListDraft['sexe'] = /^(f|feminin|fille)$/.test(sexeText) ? 'F'
+     : /^(m|masculin|garcon)$/.test(sexeText) ? 'M' : '';
+   if (!nom && !prenoms) return null;
++  if (/^\d+$/.test(nom)) nom = '';
+   if (fold(`${nom} ${prenoms}`).length < 2) return null;
+-  return { matricule, nom, prenoms, sexe };
++  return { matricule, nom: normalizeRosterNom(nom), prenoms: normalizeRosterPrenoms(prenoms), sexe };
+ }
+ 
+ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' | 'rawLine'> | null {
+@@ -138,23 +172,34 @@ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' |
+   if (!raw || /^(page|total|effectif|liste des eleves|liste eleves|nom prenom|noms prenoms)\b/.test(normalized)) return null;
+   if (/\b(matricule|nom|prenoms?|sexe|genre)\b/.test(normalized) && normalized.split(' ').length <= 9) return null;
+ 
+-  const parts = raw.split(/\s+/).filter(Boolean);
++  // Un rang peut précéder la ligne (1, 01, 1., (1), 1er, N° 1, « N° : 1 »…).
++  // Il est retiré AVANT toute autre lecture : il ne doit jamais devenir un
++  // matricule ni un nom. Un matricule de 4 chiffres ou plus n’est pas touché.
++  const orderPrefix = /^(?:(?:n\s*[°ºo]?\.?|no|num(?:éro|ero)?|rang|ordre)\s*[:.]?\s*)?\(?\s*\d{1,3}\s*\)?\s*(?:er|ère|eme|ème|e)?\s*[.)\-:]?\s+/i;
++  for (let guard = 0; guard < 2 && orderPrefix.test(raw); guard++) raw = raw.replace(orderPrefix, '');
++  let parts = raw.split(/\s+/).filter(Boolean);
+   if (parts.length < 2) return null;
+   let matricule = '';
+-  // Une liste sans en-tête peut encore avoir un rang en première colonne;
+-  // l’enlever AVANT de tester le matricule afin de ne pas le perdre.
+-  if (/^(?:\(\d{1,3}\)|\d{1,3}[.)-]?)$/.test(parts[0] || '')) parts.shift();
+-  // Retire un numéro de matricule seulement s'il est long ou si le tableau le présente explicitement.
+-  if (/^\d{5,}$/.test(parts[0] || '')) matricule = parts.shift() || '';
++  for (let guard = 0; guard < 2 && parts.length > 2 && isOrderNumberToken(parts[0]); guard++) parts.shift();
++  // Le matricule peut être en tête (souvent) ou en fin de ligne (listes
++  // « Nom Prénoms Matricule »). On ne le retient que s’il en a la forme.
++  if (parts.length > 2 && looksLikeMatricule(parts[0])) {
++    matricule = cleanText(parts.shift() || '');
++  } else if (parts.length > 2 && looksLikeMatricule(parts[parts.length - 1])) {
++    matricule = cleanText(parts.pop() || '');
++  }
+   const tail = fold(parts[parts.length - 1] || '');
+   let sexe: StudentListDraft['sexe'] = '';
+   if (/^(f|feminin|fille)$/.test(tail)) { sexe = 'F'; parts.pop(); }
+   else if (/^(m|masculin|garcon)$/.test(tail)) { sexe = 'M'; parts.pop(); }
++  // Une seconde salve de rangs peut subsister après le matricule.
++  while (parts.length > 2 && isOrderNumberToken(parts[0])) parts.shift();
++  parts = parts.filter(part => !isOrderNumberToken(part));
+   if (parts.length === 0) return null;
+   // Une liste dépourvue d'entêtes est interprétée « premier token = nom »;
+   // chaque ligne reste éditable dans l'aperçu avant la création du classeur.
+-  const nom = parts.shift() || '';
+-  const prenoms = parts.join(' ');
++  const nom = normalizeRosterNom(parts.shift() || '');
++  const prenoms = normalizeRosterPrenoms(parts.join(' '));
+   if (!nom || fold(`${nom} ${prenoms}`).length < 2) return null;
+   return { matricule, nom, prenoms, sexe };
+ }
+@@ -329,8 +374,8 @@ export function draftsToStudents(drafts: StudentListDraft[]): Student[] {
+   return drafts.map((draft, index) => ({
+     id: draft.id || `pdf-student-${index + 1}-${now}`,
+     matricule: draft.matricule.trim(),
+-    nom: draft.nom.trim(),
+-    prenoms: draft.prenoms.trim(),
++    nom: normalizeRosterNom(draft.nom),
++    prenoms: normalizeRosterPrenoms(draft.prenoms),
+     sexe: draft.sexe || undefined,
+     createdAt: now + index,
+   }));
+diff --git a/tests/e2e-v80-photos.mjs b/tests/e2e-v80-photos.mjs
+new file mode 100644
+index 0000000..d225539
+--- /dev/null
++++ b/tests/e2e-v80-photos.mjs
+@@ -0,0 +1,186 @@
++/**
++ * E2E v80 — liste PDF sans numéros d’ordre, photos EducMaster reliées aux noms,
++ * accès direct aux fiches pédagogiques.
++ */
++import { chromium } from 'playwright';
++import { readFileSync } from 'node:fs';
++
++const BASE = 'http://localhost:5173';
++const H = 3_600_000;
++let pass = 0, fail = 0;
++const ok = (c, n) => { c ? (pass++, console.log('  ✅ ' + n)) : (fail++, console.log('  ❌ ' + n)); };
++const browser = await chromium.launch();
++
++/** Ferme la première fenêtre d’aide ouverte automatiquement sur un écran. */
++async function dismissGuides(p) {
++  for (let i = 0; i < 3; i++) {
++    const close = p.getByRole('button', { name: /J’ai compris|J'ai compris/i });
++    if (await close.count() === 0) return;
++    await close.first().click().catch(() => {});
++    await p.waitForTimeout(250);
++  }
++}
++
++async function contextWithTrial() {
++  const c = await browser.newContext({ viewport: { width: 412, height: 915 }, acceptDownloads: true });
++  const now = Date.now();
++  await c.addInitScript((state) => {
++    localStorage.setItem('msp_trial', JSON.stringify(state));
++    localStorage.setItem('msp_trial_used', '1');
++  }, { startedAt: now, expiresAt: now + H, lastSeenAt: now, name: 'Test v80' });
++  return c;
++}
++
++/** Crée une classe et un élève, puis renvoie l’URL de la classe. */
++async function seedClass(p, { className = 'CM1 V79', matricule = '', nom = 'KOFFI', prenoms = 'Jean Paul', withSecond = false } = {}) {
++  await p.goto(BASE + '/#/class/new', { waitUntil: 'domcontentloaded' });
++  await p.waitForTimeout(900);
++  await p.getByPlaceholder('Ex: CE1 A').fill(className);
++  await p.getByPlaceholder('Ex: EPP Cotonou Centre').fill('EPP Test V79');
++  await p.getByRole('button', { name: 'Créer la classe' }).click();
++  await p.waitForTimeout(1200);
++  await p.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
++  await p.waitForTimeout(800);
++  await p.getByRole('link', { name: /Ajouter ou gérer les élèves/ }).first().click();
++  await p.waitForTimeout(900);
++  const classUrl = p.url();
++  await p.getByRole('button', { name: 'Ajouter votre premier élève' }).click();
++  await p.waitForTimeout(400);
++  await p.getByPlaceholder('Ex: 001234').fill(matricule || '001234');
++  await p.getByPlaceholder('Ex: KOFFI').fill(nom);
++  await p.getByPlaceholder('Ex: Jean Michel').fill(prenoms);
++  await p.getByRole('button', { name: /Ajouter l.élève/ }).click();
++  await p.waitForTimeout(1200);
++  if (withSecond) {
++    await p.getByRole('button', { name: /Ajouter un élève/i }).first().click();
++    await p.waitForTimeout(400);
++    await p.getByPlaceholder('Ex: 001234').fill('001235');
++    await p.getByPlaceholder('Ex: KOFFI').fill('ADJOVI');
++    await p.getByPlaceholder('Ex: Jean Michel').fill('Sylvie');
++    await p.getByRole('button', { name: /Ajouter l.élève/ }).click();
++    await p.waitForTimeout(1200);
++  }
++  return classUrl;
++}
++
++console.log('\n1. L’écran Élèves propose l’Excel à partir du PDF');
++{
++  const c = await contextWithTrial();
++  const p = await c.newPage();
++  const classUrl = await seedClass(p);
++  const t = await p.locator('main').innerText();
++  ok(/Pas d’export Excel/i.test(t), 'le raccourci « pas d’export Excel » est visible');
++  const link = p.getByRole('link', { name: /Créer l’Excel depuis le PDF/i });
++  ok(await link.count() === 1, 'le bouton d’import PDF est présent');
++  await link.click();
++  await p.waitForTimeout(1200);
++  const url = p.url();
++  ok(/\/liste-pdf-excel\//.test(url), 'l’écran s’ouvre sur la classe choisie');
++  const pageText = await p.locator('body').innerText();
++  ok(/numéros d’ordre/i.test(pageText), 'les numéros d’ordre sont explicitement ignorés');
++  ok(/le NOM \(en majuscules\)/i.test(pageText), 'le NOM en majuscules est annoncé');
++  await c.close();
++}
++
++console.log('\n2. La section Photos EducMaster propose la liste PDF et le lien visage ↔ nom');
++{
++  const c = await contextWithTrial();
++  const p = await c.newPage();
++  const classUrl = await seedClass(p, { className: 'CM2 V79' });
++  const id = classUrl.split('/class/')[1].split('/')[0];
++  await p.goto(BASE + `/#/class/${id}/photos-educmaster`, { waitUntil: 'domcontentloaded' });
++  await p.waitForTimeout(1400);
++  const t = await p.locator('main').innerText();
++  await dismissGuides(p);
++  ok(/Liste des élèves depuis un PDF/i.test(t), 'l’import de la liste PDF est proposé');
++  ok(/numéros d’ordre/i.test(t), 'les numéros d’ordre y sont aussi ignorés');
++  ok(await p.getByTestId('educmaster-roster-pdf').count() === 1, 'le bouton d’import PDF est présent');
++  ok(/Relier les visages aux noms/i.test(t), 'le module de rapprochement visage ↔ nom est affiché');
++  ok(/conservées telles quelles/i.test(t), 'les photos importées ne sont pas retouchées');
++  await c.close();
++}
++
++console.log('\n3. Relier une photo à un nom et obtenir le renommage');
++{
++  const c = await contextWithTrial();
++  const p = await c.newPage();
++  const classUrl = await seedClass(p, { className: 'CE2 V79', matricule: '001234', nom: 'KOFFI', prenoms: 'Jean Paul', withSecond: true });
++  const id = classUrl.split('/class/')[1].split('/')[0];
++  await p.goto(BASE + `/#/class/${id}/photos-educmaster`, { waitUntil: 'domcontentloaded' });
++  await p.waitForTimeout(1400);
++  await dismissGuides(p);
++
++  const input = p.getByTestId('relier-visages').locator('input[type=file]');
++  await input.setInputFiles(['/tmp/e2e-photos/KOFFI_Jean_Paul.png', '/tmp/e2e-photos/photo-2.png']);
++  await p.waitForTimeout(1200);
++  const t1 = await p.locator('main').innerText();
++  ok(/2 photo\(s\) ajoutée\(s\)/.test(t1), 'les deux photos sont chargées');
++  ok(/KOFFI Jean Paul/.test(t1), 'le nom du fichier propose automatiquement KOFFI Jean Paul');
++
++  // La seconde photo, sans nom parlant, doit être reliée manuellement.
++  await p.locator('[data-testid="relier-visages"] button[aria-label*="photo-2.png"]').click();
++  await p.waitForTimeout(300);
++  const linker = p.getByTestId('relier-visages');
++  const search = linker.getByPlaceholder(/Rechercher un nom, un prénom, un matricule/);
++  await search.fill('ADJOVI');
++  await p.waitForTimeout(300);
++  await linker.getByRole('button', { name: /ADJOVI Sylvie/ }).first().click();
++  await p.waitForTimeout(500);
++  const t2 = await linker.innerText();
++  ok(/001235_ADJOVI_Sylvie/.test(t2), 'le nom de fichier EducMaster est calculé');
++  ok(/2\/2 photo\(s\) reliée\(s\)/.test(t2), 'les deux photos sont reliées');
++
++  const downloadPromise = p.waitForEvent('download', { timeout: 15000 }).catch(() => null);
++  await p.getByRole('button', { name: /Relier et renommer les photos/i }).click();
++  const download = await downloadPromise;
++  ok(Boolean(download), 'le ZIP des photos renommées est téléchargé');
++  if (download) ok(/PHOTOS_RENOMMEES/i.test(download.suggestedFilename()), 'le ZIP porte le nom attendu');
++  await p.waitForTimeout(1200);
++  const t3 = await p.locator('body').innerText();
++  ok(/photo\(s\) renommée\(s\)/.test(t3), 'l’enregistrement des liaisons est confirmé');
++
++  // Les photos doivent être stockées octet pour octet, sans recadrage ni fond blanc.
++  const stored = await p.evaluate(async () => {
++    const db = await new Promise((resolve, reject) => {
++      const request = indexedDB.open('NoteFacileBenin', 1);
++      request.onsuccess = () => resolve(request.result);
++      request.onerror = () => reject(request.error);
++    });
++    const tx = db.transaction('classes', 'readonly');
++    const rows = await new Promise((resolve, reject) => {
++      const req = tx.objectStore('classes').getAll();
++      req.onsuccess = () => resolve(req.result);
++      req.onerror = () => reject(req.error);
++    });
++    return rows.flatMap(row => row.students || []).map(st => ({
++      nom: st.nom,
++      photo: (st.photoUrl || '').split(',')[1] || '',
++      linked: st.educMasterPhotoLinked === true,
++      white: st.educMasterPhotoWhiteBackground === true,
++    }));
++  });
++  const original = readFileSync('/tmp/e2e-photos/photo-2.png').toString('base64');
++  const adjovi = stored.find(row => row.nom === 'ADJOVI');
++  ok(Boolean(adjovi) && adjovi.photo === original, 'la photo importée est conservée intacte (aucune retouche)');
++  ok(adjovi.linked === true && adjovi.white === false, 'la photo est marquée comme simplement reliée');
++  await c.close();
++}
++
++console.log('\n4. Les fiches pédagogiques sont à portée de pouce');
++{
++  const c = await contextWithTrial();
++  const p = await c.newPage();
++  await p.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
++  await p.waitForTimeout(1200);
++  const t = await p.locator('main').innerText();
++  ok(/Fiches pédagogiques Master Soutien Pédagogique/i.test(t), 'un accès direct est affiché sur l’accueil');
++  await p.getByRole('link', { name: /Fiches pédagogiques Master Soutien Pédagogique/i }).click();
++  await p.waitForTimeout(1000);
++  ok(/fiches-preparation/.test(p.url()), 'le lien mène directement aux fiches');
++  await c.close();
++}
++
++console.log('\n════════════════════════════════════');
++console.log(`E2E v80 : ${pass} réussis, ${fail} échoués`);
++await browser.close();
++process.exit(fail === 0 ? 0 : 1);
+diff --git a/tests/pdfPipeline.test.mjs b/tests/pdfPipeline.test.mjs
+new file mode 100644
+index 0000000..ee7fd13
+--- /dev/null
++++ b/tests/pdfPipeline.test.mjs
+@@ -0,0 +1,107 @@
++/**
++ * Pipeline complet : PDF réel → tokens → identités.
++ * Vérifie qu’un PDF de liste avec colonne « N° » ne produit jamais de numéro
++ * d’ordre comme matricule ou comme nom.
++ */
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { build } from 'esbuild';
++import { jsPDF } from 'jspdf';
++import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
++
++async function loadRoster() {
++  const result = await build({
++    entryPoints: [new URL('../src/utils/studentListPdf.ts', import.meta.url).pathname],
++    bundle: true,
++    format: 'esm',
++    platform: 'neutral',
++    target: 'node20',
++    external: ['pdfjs-dist', 'tesseract.js'],
++    write: false,
++  });
++  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
++}
++
++const roster = await loadRoster();
++
++function makePdf(rows) {
++  const doc = new jsPDF();
++  doc.setFontSize(10);
++  let y = 15;
++  for (const row of rows) {
++    doc.text(row.join('   '), 10, y);
++    y += 8;
++  }
++  return new Uint8Array(doc.output('arraybuffer'));
++}
++
++test('un PDF de classe avec numéros d’ordre produit des identités propres', async () => {
++  const bytes = makePdf([
++    ['N°', 'Matricule', 'Noms et prénoms'],
++    ['1', '104120183578', 'ASSOGBA Jean Paul'],
++    ['2', '104120183579', 'AHOUANSOU Mariam Aïcha'],
++    ['3', '', 'KOFFI Sylvie'],
++  ]);
++  const pdf = await pdfjs.getDocument({ data: bytes }).promise;
++  const tokens = [];
++  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
++    const page = await pdf.getPage(pageNumber);
++    const content = await page.getTextContent();
++    // Même repère que l’application : y négatif (origine en haut de page).
++    content.items.forEach((item, index) => {
++      tokens.push({
++        text: item.str,
++        x: Number(item.transform?.[4]) || 0,
++        y: -(Number(item.transform?.[5]) || index),
++        width: Number(item.width) || 0,
++      });
++    });
++  }
++  const students = roster.parsePdfRosterTokens(tokens);
++  assert.ok(students.length >= 3, `3 élèves attendus, obtenu ${students.length}`);
++  const [first, second, third] = students;
++  assert.equal(first.matricule, '104120183578');
++  assert.equal(first.nom, 'ASSOGBA');
++  assert.equal(first.prenoms, 'Jean Paul');
++  assert.equal(second.nom, 'AHOUANSOU');
++  assert.equal(second.prenoms, 'Mariam Aïcha');
++  assert.equal(third.nom, 'KOFFI');
++  assert.equal(third.prenoms, 'Sylvie');
++  assert.equal(third.matricule, '');
++  for (const student of students) {
++    assert.ok(!/^\d{1,2}$/.test(student.matricule), 'aucun numéro d’ordre comme matricule');
++    assert.ok(!/^\d{1,2}$/.test(student.nom), 'aucun numéro d’ordre comme nom');
++    assert.equal(student.nom, student.nom.toLocaleUpperCase('fr-FR'));
++  }
++});
++
++test('une liste sans entête ignore « N° 1 », « 2e », « (3) » et garde les matricules', () => {
++  // 1) Tableau reconnu par son entête (colonnes).
++  const table = [
++    [{ text: 'N°', x: 10 }, { text: 'Matricule', x: 80 }, { text: 'Noms et prénoms', x: 160 }],
++    [{ text: '1', x: 10 }, { text: '104120183578', x: 80 }, { text: 'ASSOGBA Jean Paul', x: 160 }],
++    [{ text: '2e', x: 10 }, { text: '104120183579', x: 80 }, { text: 'AHOUANSOU Mariam Aïcha', x: 160 }],
++    [{ text: '(3)', x: 10 }, { text: 'KOFFI Sylvie', x: 160 }],
++  ].flatMap((row, rowIndex) => row.map(token => ({ ...token, y: rowIndex * 20 })));
++  const students = roster.parsePdfRosterTokens(table);
++  assert.equal(students.length, 3);
++  assert.deepEqual(students.map(s => s.matricule), ['104120183578', '104120183579', '']);
++  assert.deepEqual(students.map(s => s.nom), ['ASSOGBA', 'AHOUANSOU', 'KOFFI']);
++  assert.deepEqual(students.map(s => s.prenoms), ['Jean Paul', 'Mariam Aïcha', 'Sylvie']);
++
++  // 2) Lignes libres issues d’un OCR (une ligne = un bloc de texte).
++  const free = [
++    'N° 1 104120183578 ASSOGBA Jean Paul',
++    '2e 104120183579 AHOUANSOU Mariam Aïcha',
++    '(3) KOFFI Sylvie',
++  ].map((text, index) => ({ text, x: 0, y: index * 20 }));
++  const parsed = roster.parsePdfRosterTokens(free);
++  assert.equal(parsed.length, 3);
++  assert.deepEqual(parsed.map(s => s.matricule), ['104120183578', '104120183579', '']);
++  assert.deepEqual(parsed.map(s => s.nom), ['ASSOGBA', 'AHOUANSOU', 'KOFFI']);
++  assert.deepEqual(parsed.map(s => s.prenoms), ['Jean Paul', 'Mariam Aïcha', 'Sylvie']);
++  for (const student of parsed) {
++    assert.ok(!['1', '2e', '(3)', 'N°'].includes(student.nom));
++    assert.ok(!['1', '2e', '(3)', 'N°'].includes(student.matricule));
++  }
++});
+diff --git a/tests/rosterMatching.test.mjs b/tests/rosterMatching.test.mjs
+new file mode 100644
+index 0000000..732d474
+--- /dev/null
++++ b/tests/rosterMatching.test.mjs
+@@ -0,0 +1,116 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFile } from 'node:fs/promises';
++import { build } from 'esbuild';
++
++async function load(file) {
++  const result = await build({
++    entryPoints: [new URL(`../src/utils/${file}`, import.meta.url).pathname],
++    bundle: true,
++    format: 'esm',
++    platform: 'neutral',
++    target: 'node20',
++    external: ['pdfjs-dist', 'tesseract.js'],
++    write: false,
++  });
++  const code = result.outputFiles[0].text;
++  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
++}
++
++const matching = await load('rosterMatching.ts');
++
++const students = [
++  { id: 's1', matricule: '', nom: 'AHOUANSOU', prenoms: 'Mariam Aïcha', createdAt: 1 },
++  { id: 's2', matricule: '001234', nom: 'KOFFI', prenoms: 'Jean Paul', createdAt: 2 },
++  { id: 's3', matricule: '', nom: 'ADJOVI', prenoms: 'Sylvie', createdAt: 3 },
++];
++
++function draft(over) {
++  return { id: `d-${Math.random()}`, matricule: '', nom: '', prenoms: '', sexe: '', rawLine: '', ...over };
++}
++
++test('le rapprochement se fait par matricule quand il est présent', () => {
++  const report = matching.matchRosterToStudents(
++    [draft({ matricule: '001234', nom: 'Koffi', prenoms: 'Jean Paul' })],
++    students,
++  );
++  assert.equal(report.matches.length, 1);
++  assert.equal(report.matches[0].student.id, 's2');
++  assert.equal(report.matches[0].byMatricule, true);
++});
++
++test('le rapprochement se fait par NOM + Prénoms, accents et casse ignorés', () => {
++  const report = matching.matchRosterToStudents(
++    [draft({ nom: 'Ahouansou', prenoms: 'Mariam Aïcha' })],
++    students,
++  );
++  assert.equal(report.matches.length, 1);
++  assert.equal(report.matches[0].student.id, 's1');
++  assert.equal(report.matches[0].byMatricule, false);
++  // Le NOM de la fiche est déjà en majuscules : aucune réécriture inutile.
++  assert.equal(report.matches[0].changes.nom, undefined);
++  // Avec un nom en minuscules, la mise en majuscules est bien appliquée.
++  const lower = [{ id: 's9', matricule: '', nom: 'Ahouansou', prenoms: 'Mariam Aïcha', createdAt: 9 }];
++  const lowerReport = matching.matchRosterToStudents(
++    [draft({ nom: 'ahouansou', prenoms: 'Mariam Aïcha' })], lower,
++  );
++  assert.equal(lowerReport.matches[0].changes.nom, 'AHOUANSOU');
++});
++
++test('un matricule manquant est complété sans écraser un matricule existant', () => {
++  const report = matching.matchRosterToStudents(
++    [
++      draft({ matricule: 'M0099', nom: 'ADJOVI', prenoms: 'Sylvie' }),
++      draft({ matricule: '999999', nom: 'KOFFI', prenoms: 'Jean Paul' }),
++    ],
++    students,
++  );
++  const adjovi = report.matches.find(match => match.student.id === 's3');
++  const koffi = report.matches.find(match => match.student.id === 's2');
++  assert.equal(adjovi.changes.matricule, 'M0099');
++  assert.equal(koffi.changes.matricule, undefined);
++});
++
++test('les élèves absents du PDF et les lignes sans correspondance sont signalés', () => {
++  const report = matching.matchRosterToStudents(
++    [draft({ nom: 'INCONNU', prenoms: 'Personne' })],
++    students,
++  );
++  assert.equal(report.matches.length, 0);
++  assert.equal(report.unmatchedDrafts.length, 1);
++  assert.equal(report.unmatchedStudents.length, 3);
++  assert.match(matching.describeRosterMatch(report), /sans correspondance/);
++});
++
++test('la suggestion à partir du nom de fichier reconnaît le nom et les prénoms', () => {
++  assert.equal(matching.suggestStudentForPhotoFile('KOFFI_Jean_Paul.jpg', students)?.id, 's2');
++  assert.equal(matching.suggestStudentForPhotoFile('AHOUANSOU_Mariam.jpg', students)?.id, 's1');
++  // Un prénom seul reste ambigu : aucune proposition automatique.
++  assert.equal(matching.suggestStudentForPhotoFile('mariam.jpg', students), null);
++  assert.equal(matching.suggestStudentForPhotoFile('001234.png', students)?.id, 's2');
++  assert.equal(matching.suggestStudentForPhotoFile('photo-12.jpg', students), null);
++});
++
++test('une photo reliée ne modifie jamais son image (aucune retouche dans le code)', async () => {
++  const [linker, photos] = await Promise.all([
++    readFile(new URL('../src/components/PhotoNameLinker.tsx', import.meta.url), 'utf8'),
++    readFile(new URL('../src/utils/educMasterPhotos.ts', import.meta.url), 'utf8'),
++  ]);
++  assert.ok(linker.includes('fileToDataUrl(file)'), 'la photo est lue telle quelle');
++  assert.ok(!/processIdentityPhoto/.test(linker), 'aucun recadrage ni fond blanc sur les photos reliées');
++  assert.ok(linker.includes('if (student.photoUrl && !replaceExisting)'), 'les photos déjà présentes sont conservées');
++  assert.ok(linker.includes('exportLinkedPhotosZip'), 'les fichiers sont renommés dans un ZIP');
++  assert.ok(photos.includes('educMasterPhotoFilename(entry.student)'), 'nommage matricule_NOM_Prenom_Prenom');
++});
++
++test('la liste PDF est proposée aux deux endroits (élèves et photos EducMaster)', async () => {
++  const [app, photosScreen] = await Promise.all([
++    readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
++    readFile(new URL('../src/components/EducMasterPhotosScreen.tsx', import.meta.url), 'utf8'),
++  ]);
++  assert.ok(app.includes('Créer l’Excel depuis le PDF'));
++  assert.ok(app.includes('path="/liste-pdf-excel/:id"'));
++  assert.ok(photosScreen.includes('educmaster-roster-pdf'));
++  assert.ok(photosScreen.includes('matchRosterToStudents'));
++  assert.ok(photosScreen.includes('<PhotoNameLinker'));
++});
+diff --git a/tests/studentListPdf.test.mjs b/tests/studentListPdf.test.mjs
+index 685859f..a8e46ae 100644
+--- a/tests/studentListPdf.test.mjs
++++ b/tests/studentListPdf.test.mjs
+@@ -47,3 +47,94 @@ test('une ligne sans en-tête retire le rang avant de lire le matricule', () =>
+     { matricule: '000560', nom: 'KOFFI', prenoms: 'Jean Paul' },
+   ]);
+ });
++
++test('les numéros d’ordre « N° 1 », « 1er » ou « (2) » ne deviennent jamais un matricule', () => {
++  const students = pdfRoster.parsePdfRosterTokens([
++    { text: 'N° 1', x: 5, y: 10 },
++    { text: 'AHOUANSOU', x: 120, y: 10 },
++    { text: 'Mariam Aïcha', x: 230, y: 10 },
++    { text: '1er', x: 5, y: 25 },
++    { text: 'KOFFI', x: 120, y: 25 },
++    { text: 'Jean Paul', x: 230, y: 25 },
++    { text: '(3)', x: 5, y: 40 },
++    { text: 'ADJOVI', x: 120, y: 40 },
++    { text: 'Sylvie', x: 230, y: 40 },
++  ]);
++
++  assert.deepEqual(students.map(({ matricule, nom }) => ({ matricule, nom })), [
++    { matricule: '', nom: 'AHOUANSOU' },
++    { matricule: '', nom: 'KOFFI' },
++    { matricule: '', nom: 'ADJOVI' },
++  ]);
++});
++
++test('un matricule court (4 chiffres) est reconnu, un rang d’un à trois chiffres ne l’est pas', () => {
++  const students = pdfRoster.parsePdfRosterTokens([
++    { text: '1', x: 5, y: 10 },
++    { text: 'AHOUANSOU', x: 120, y: 10 },
++    { text: 'Mariam Aïcha', x: 230, y: 10 },
++    { text: '2', x: 5, y: 25 },
++    { text: '1234', x: 40, y: 25 },
++    { text: 'KOFFI', x: 120, y: 25 },
++    { text: 'Jean Paul', x: 230, y: 25 },
++  ]);
++
++  assert.deepEqual(students.map(({ matricule, nom }) => ({ matricule, nom })), [
++    { matricule: '', nom: 'AHOUANSOU' },
++    { matricule: '1234', nom: 'KOFFI' },
++  ]);
++});
++
++test('le matricule placé en fin de ligne est reconnu sans avaler le nom', () => {
++  const students = pdfRoster.parsePdfRosterTokens([
++    { text: '3', x: 5, y: 10 },
++    { text: 'ADJOVI', x: 40, y: 10 },
++    { text: 'Sylvie', x: 130, y: 10 },
++    { text: 'M00421', x: 260, y: 10 },
++  ]);
++
++  assert.equal(students.length, 1);
++  assert.equal(students[0].matricule, 'M00421');
++  assert.equal(students[0].nom, 'ADJOVI');
++  assert.equal(students[0].prenoms, 'Sylvie');
++});
++
++test('le NOM est toujours exporté en majuscules, même saisi en minuscules', () => {
++  const students = pdfRoster.parsePdfRosterTokens([
++    { text: 'N°', x: 5, y: 10 },
++    { text: 'Nom', x: 100, y: 10 },
++    { text: 'Prénoms', x: 220, y: 10 },
++    { text: '1', x: 8, y: 25 },
++    { text: 'Ahouansou', x: 100, y: 25 },
++    { text: 'Mariam Aïcha', x: 220, y: 25 },
++  ]);
++  assert.equal(students[0].nom, 'AHOUANSOU');
++  assert.equal(students[0].prenoms, 'Mariam Aïcha');
++
++  const exported = pdfRoster.draftsToStudents(students);
++  assert.equal(exported[0].nom, 'AHOUANSOU');
++});
++
++test('une ligne réduite à des chiffres n’est jamais prise pour un élève', () => {
++  const students = pdfRoster.parsePdfRosterTokens([
++    { text: '1', x: 5, y: 10 },
++    { text: '2', x: 40, y: 10 },
++    { text: '3', x: 80, y: 10 },
++  ]);
++  assert.equal(students.length, 0);
++});
++
++test('les en-têtes « N° d’ordre » et « Noms et prénoms » sont reconnus', () => {
++  const students = pdfRoster.parsePdfRosterTokens([
++    { text: 'N° d’ordre', x: 5, y: 10 },
++    { text: 'Matricule', x: 70, y: 10 },
++    { text: 'Noms et prénoms', x: 170, y: 10 },
++    { text: '1', x: 8, y: 25 },
++    { text: '001234', x: 70, y: 25 },
++    { text: 'AHOUANSOU Mariam', x: 170, y: 25 },
++  ]);
++  assert.equal(students.length, 1);
++  assert.equal(students[0].matricule, '001234');
++  assert.equal(students[0].nom, 'AHOUANSOU');
++  assert.equal(students[0].prenoms, 'Mariam');
++});
+-- 
+2.47.3
+
