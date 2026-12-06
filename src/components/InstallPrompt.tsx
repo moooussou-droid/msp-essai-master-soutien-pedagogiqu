@@ -22,6 +22,13 @@ export function isIOS(): boolean {
   return iOSClassic || iPadOS;
 }
 
+/** Navigateurs qui savent réellement installer une PWA (pas Firefox). */
+export function isInstallableBrowser(): boolean {
+  const ua = navigator.userAgent || '';
+  if (/Firefox|FxiOS/.test(ua)) return false;
+  return /Chrome|CriOS|Chromium|Edg|OPR|SamsungBrowser|Android/.test(ua);
+}
+
 export function isStandalone(): boolean {
   const nav = navigator as Navigator & { standalone?: boolean };
   return window.matchMedia?.('(display-mode: standalone)')?.matches === true || nav.standalone === true;
@@ -47,7 +54,20 @@ export default function InstallPrompt() {
       setVisible(true);
     };
     window.addEventListener('beforeinstallprompt', onPrompt);
-    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+    /*
+     * Chrome n'émet `beforeinstallprompt` que dans certaines conditions
+     * (engagement, application déjà installée, WebView…). Sans ce repli,
+     * l'invitation n'apparaissait jamais pour un nouvel utilisateur : on
+     * l'affiche donc aussi, avec la marche à suivre, sur les navigateurs
+     * capables d'installer une application.
+     */
+    const repli = window.setTimeout(() => {
+      if (isInstallableBrowser()) setVisible(true);
+    }, 2000);
+    return () => {
+      window.clearTimeout(repli);
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+    };
   }, []);
 
   function dismiss() {
@@ -55,9 +75,13 @@ export default function InstallPrompt() {
     try { localStorage.setItem(DISMISS_KEY, 'true'); } catch { /* ignore */ }
   }
 
+  const [showDesktopHelp, setShowDesktopHelp] = useState(false);
+
   async function install() {
     if (isIOS()) { setShowIOSHelp(true); return; }
-    if (!deferred) return;
+    // Pas d'événement natif (Chrome desktop, WebView, bannière déjà utilisée) :
+    // on explique comment installer à la main.
+    if (!deferred) { setShowDesktopHelp(true); return; }
     await deferred.prompt();
     try { await deferred.userChoice; } catch { /* ignore */ }
     setDeferred(null);
@@ -85,6 +109,38 @@ export default function InstallPrompt() {
           <X className="w-5 h-5" />
         </button>
       </div>
+
+      {showDesktopHelp && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-4 print:hidden" onClick={() => setShowDesktopHelp(false)}>
+          <div className="bg-white rounded-2xl max-w-md w-full p-5" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2 mb-3">
+              <Download className="w-6 h-6 text-emerald-600" />
+              <h2 className="font-bold text-lg text-gray-900">Installer l’application</h2>
+            </div>
+            <p className="text-sm text-gray-600 mb-3">
+              Votre navigateur ne propose pas l’installation automatique. Voici la marche à suivre :
+            </p>
+            <ol className="space-y-3 text-sm text-gray-800">
+              <li className="flex gap-3">
+                <span className="bg-emerald-100 text-emerald-700 font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0">1</span>
+                <span>Sur <strong>Android (Chrome)</strong> : menu <strong>⋮</strong> en haut à droite, puis <strong>« Installer l’application »</strong> ou <strong>« Ajouter à l’écran d’accueil »</strong>.</span>
+              </li>
+              <li className="flex gap-3">
+                <span className="bg-emerald-100 text-emerald-700 font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0">2</span>
+                <span>Sur <strong>ordinateur (Chrome / Edge)</strong> : icône d’installation dans la barre d’adresse, ou menu ⋮ → <strong>« Installer Master Soutien Pédagogique »</strong>.</span>
+              </li>
+              <li className="flex gap-3">
+                <span className="bg-emerald-100 text-emerald-700 font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0">3</span>
+                <span>L’icône <strong>Master Soutien</strong> s’ajoute à votre écran : elle s’ouvre en plein écran et fonctionne <strong>hors connexion</strong>.</span>
+              </li>
+            </ol>
+            <div className="grid grid-cols-2 gap-2 mt-4">
+              <button onClick={() => { setShowDesktopHelp(false); dismiss(); }} className="bg-gray-100 text-gray-700 py-3 rounded-xl font-semibold">Ne plus afficher</button>
+              <button onClick={() => setShowDesktopHelp(false)} className="bg-emerald-600 text-white py-3 rounded-xl font-semibold">J’ai compris</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showIOSHelp && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-4 print:hidden" onClick={() => setShowIOSHelp(false)}>

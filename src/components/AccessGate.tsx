@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Check, Clock, KeyRound, MessageCircle, Sparkles, Trash2, User } from 'lucide-react';
+import { BookOpen, Check, Clock, KeyRound, MessageCircle, RefreshCw, Sparkles, Trash2, User } from 'lucide-react';
 import { isLegacyActivationCode, verifySignedLicense } from '../utils/license';
 import { activateLegacyCode, legacyActivationErrorMessage } from '../utils/legacyActivation';
 import { isSixDigitLegacyLicenseCode } from '../utils/legacyLicense';
@@ -97,6 +97,31 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
     onTrialStarted?.();
   }
   const [error, setError] = useState('');
+  const [refreshEnCours, setRefreshEnCours] = useState(false);
+
+  /**
+   * Certains messages invitent à « mettre l'application à jour ». On donne
+   * donc un bouton concret : il force la recherche d'un nouveau service
+   * worker, vide le cache de l'application, puis recharge la page. Aucune
+   * donnée locale (classes, notes, abonnement) n'est effacée.
+   */
+  async function actualiserApplication() {
+    setRefreshEnCours(true);
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update().catch(() => undefined);
+          reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+    } catch { /* service worker indisponible */ }
+    try {
+      const noms = await caches.keys();
+      await Promise.all(noms.map((n) => caches.delete(n)));
+    } catch { /* Cache API indisponible */ }
+    window.location.reload();
+  }
   const [checking, setChecking] = useState(false);
 
   function getAdminContacts(): AdminContact[] {
@@ -345,7 +370,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
                 <Clock className="mt-0.5 h-5 w-5 shrink-0 text-[#006b4f]" />
                 <div className="min-w-0">
                   <p className="font-black uppercase text-slate-900">
-                    Essayer gratuitement pendant {TRIAL_HOURS} heures
+                    Essayer gratuitement pendant {TRIAL_HOURS} {TRIAL_HOURS === 1 ? 'heure' : 'heures'}
                   </p>
                   <p className="mt-1 text-sm text-slate-700">
                     Sans code et sans engagement. Découvrez les notes, les bulletins,
@@ -378,7 +403,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
             <div className="mb-4 rounded-2xl border-2 border-red-300 bg-red-50 p-4" data-testid="essai-termine">
               <p className="font-black uppercase text-red-800">Votre essai gratuit est terminé</p>
               <p className="mt-1 text-sm text-red-700">
-                Les {TRIAL_HOURS} heures d’essai sont écoulées. Vos données restent
+                {TRIAL_HOURS === 1 ? 'L’heure d’essai est écoulée.' : `Les ${TRIAL_HOURS} heures d’essai sont écoulées.`} Vos données restent
                 enregistrées sur cet appareil : choisissez une formule ci-dessus et
                 saisissez votre code pour les retrouver intactes.
               </p>
@@ -420,6 +445,22 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
                 ⏳ <strong>Échéance :</strong> pour les anciens codes à six chiffres, la date enregistrée par l’équipe est respectée. Pour un code MSP1, l’accès local dure <strong>{CODE_VALIDITY_DAYS} jours</strong> à partir de l’activation. À l’échéance, contactez l’équipe pour renouveler.
               </div>
               {error && <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-600">{error}</p>}
+              {error && /n’est pas configurée|n'est pas configurée|Mettez l’application à jour|Mettez l'application à jour|à jour/i.test(error) && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-xs text-amber-900">
+                    Votre version de l’application est peut-être ancienne. Lancez la mise à jour : vos classes,
+                    notes et votre abonnement sont conservés.
+                  </p>
+                  <button
+                    onClick={actualiserApplication}
+                    disabled={refreshEnCours}
+                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 py-2.5 font-bold text-white disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${refreshEnCours ? 'animate-spin' : ''}`} />
+                    {refreshEnCours ? 'Mise à jour…' : 'Mettre à jour l’application'}
+                  </button>
+                </div>
+              )}
               <button onClick={handleActivate} disabled={checking} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#006b4f] py-4 font-black text-white disabled:opacity-50">
                 <Check className="h-5 w-5" /> {checking ? 'Vérification...' : 'Activer mon accès'}
               </button>

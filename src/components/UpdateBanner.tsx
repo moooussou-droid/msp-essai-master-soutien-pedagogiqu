@@ -51,7 +51,26 @@ export default function UpdateBanner() {
       });
     }).catch(() => { /* service worker indisponible : rien à signaler */ });
 
-    return () => { annule = true; };
+    /*
+     * Une application installée sur l'écran d'accueil peut rester ouverte
+     * des jours : sans interrogation régulière du serveur, le navigateur ne
+     * découvre la nouvelle version que très tard (voire jamais). On vérifie
+     * donc à l'ouverture, au retour sur l'onglet, et toutes les 15 minutes.
+     */
+    const verifier = () => {
+      navigator.serviceWorker.getRegistration()
+        .then((reg) => reg?.update())
+        .catch(() => undefined);
+    };
+    const surVisibilite = () => { if (document.visibilityState === 'visible') verifier(); };
+    const minuterie = window.setInterval(verifier, 15 * 60 * 1000);
+    document.addEventListener('visibilitychange', surVisibilite);
+
+    return () => {
+      annule = true;
+      window.clearInterval(minuterie);
+      document.removeEventListener('visibilitychange', surVisibilite);
+    };
   }, []);
 
   function mettreAJour() {
