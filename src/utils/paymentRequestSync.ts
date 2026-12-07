@@ -164,25 +164,80 @@ export async function flushPaymentRequestQueue(): Promise<number> {
   return sentCount;
 }
 
+/**
+ * Pourquoi le registre est-il indisponible ? L'administrateur doit savoir
+ * s'il est hors connexion, s'il n'a pas ouvert de session serveur, ou si la
+ * version publiée n'a tout simplement pas de fonctions serveur.
+ */
+export type PaymentRegistryStatus = 'ok' | 'static' | 'unauthorized' | 'not_configured' | 'offline' | 'error';
+
+export interface PaymentRegistryResult {
+  ok: boolean;
+  status: PaymentRegistryStatus;
+  requests: RemotePaymentRequest[];
+  pending: number;
+  message: string;
+  /** Code HTTP observé (0 si la requête n'a pas abouti). */
+  httpStatus: number;
+}
+
+const REGISTRY_MESSAGES: Record<Exclude<PaymentRegistryStatus, 'ok'>, string> = {
+  static:
+    'Cette version est hébergée sans fonctions serveur (paquet statique) : les demandes envoyées depuis les autres appareils ne peuvent pas arriver ici. Publiez la version avec les fonctions /api (Vercel) pour les recevoir.',
+  unauthorized:
+    'Connectez-vous avec le mot de passe principal pour ouvrir la session serveur : c’est elle qui autorise la lecture du registre des demandes.',
+  not_configured:
+    'Le registre en ligne n’est pas configuré sur le serveur (clé Supabase absente). Ajoutez SUPABASE_URL et SUPABASE_SECRET_KEY dans les variables d’environnement du projet.',
+  offline:
+    'Vous êtes hors connexion : les nouvelles demandes ne peuvent pas être récupérées. Elles seront disponibles dès le retour du réseau.',
+  error:
+    'Le registre en ligne a répondu par une erreur. Réessayez dans un instant.',
+};
+
+function registryFailure(status: Exclude<PaymentRegistryStatus, 'ok'>, httpStatus: number): PaymentRegistryResult {
+  return { ok: false, status, requests: [], pending: 0, message: REGISTRY_MESSAGES[status], httpStatus };
+}
+
 /** Liste des demandes reçues par le serveur (session administrateur requise). */
-export async function fetchPaymentRequests(): Promise<{ requests: RemotePaymentRequest[]; pending: number } | null> {
+export async function fetchPaymentRequests(): Promise<PaymentRegistryResult> {
+  let response: Response;
   try {
-    const response = await fetch('/api/payments/requests', {
+    response = await fetch('/api/payments/requests', {
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
       cache: 'no-store',
     });
-    if (!response.ok) return null;
+  } catch {
+    return registryFailure('offline', 0);
+  }
+
+  if (!response.ok) {
+    if (response.status === 404 || response.status === 405) return registryFailure('static', response.status);
+    if (response.status === 401 || response.status === 403) return registryFailure('unauthorized', response.status);
+    if (response.status === 503) return registryFailure('not_configured', response.status);
+    return registryFailure('error', response.status);
+  }
+
+  // Certains hébergeurs renvoient la page HTML de l'application (200) au lieu
+  // d'un 404 quand la fonction n'existe pas : ce n'est pas un registre.
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) return registryFailure('static', response.status);
+
+  try {
     const body = await response.json() as { requests?: RemotePaymentRequest[]; pending?: number };
     const requests = Array.isArray(body.requests) ? body.requests : [];
     return {
+      ok: true,
+      status: 'ok',
       requests,
       pending: typeof body.pending === 'number'
         ? body.pending
         : requests.filter((item) => item.status === 'en_attente').length,
+      message: '',
+      httpStatus: response.status,
     };
   } catch {
-    return null;
+    return registryFailure('error', response.status);
   }
 }
 
@@ -204,6 +259,5 @@ export async function updatePaymentRequestStatus(id: string, status: 'en_attente
 /** Nombre de demandes non encore consultées, pour la pastille d'alerte. */
 export async function fetchNewRequestsCount(): Promise<number> {
   const result = await fetchPaymentRequests();
-  if (!result) return 0;
-  return countNewRequests(result.requests);
+  return result.ok ? countNewRequests(result.requests) : 0;
 }
