@@ -1,0 +1,1646 @@
+diff --git a/public/sw.js b/public/sw.js
+index 19a1d0a..51e4fe3 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -4,7 +4,7 @@
+ //   → À chaque redéploiement, les utilisateurs reçoivent la NOUVELLE version
+ //     (et non plus l'ancienne indéfiniment, comme avec un cache-first).
+ // - Ressources statiques (icônes, manifest) : cache d'abord, réseau en secours.
+-const CACHE_NAME = 'master-soutien-v75-fiches-850-3f';
++const CACHE_NAME = 'master-soutien-v94-admin-paiements';
+ 
+ const ASSETS = [
+   './',
+diff --git a/scripts/smoke-admin-paiements.mjs b/scripts/smoke-admin-paiements.mjs
+new file mode 100644
+index 0000000..38a4f63
+--- /dev/null
++++ b/scripts/smoke-admin-paiements.mjs
+@@ -0,0 +1,70 @@
++import { chromium } from 'playwright';
++
++const BASE = 'http://127.0.0.1:8000';
++const errors = [];
++const log = (...a) => console.log(...a);
++
++const browser = await chromium.launch();
++const ctx = await browser.newContext({ viewport: { width: 420, height: 900 } });
++await ctx.addInitScript(() => {
++  localStorage.setItem('msp_install_dismissed', '1');
++  localStorage.setItem('msp_onboarding_done', '1');
++  const now = Date.now();
++  localStorage.setItem('msp_trial', JSON.stringify({ startedAt: now - 600000, expiresAt: now - 600000 + 3600000, lastSeenAt: now }));
++  localStorage.setItem('msp_payment_requests', JSON.stringify([
++    {
++      contentId: 'cours-test-1',
++      kind: 'cours',
++      title: 'Fiche de préparation CE1 — lecture',
++      price: '500',
++      deviceId: 'MSP-A1B2C-D3E4F',
++      requestedAt: Date.now() - 600000,
++      status: 'paye',
++    },
++  ]));
++});
++const page = await ctx.newPage();
++page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
++page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
++
++await page.goto(BASE + '/#/admin-dashboard', { waitUntil: 'networkidle' });
++await page.waitForTimeout(1500);
++
++// 1. Mode local détecté ?
++const banner = await page.getByTestId('admin-mode-local').count();
++log('bannière mode local :', banner);
++
++// 2. Création du mot de passe administrateur local
++await page.getByTestId('admin-mot-de-passe').fill('MotDePasseLocal94');
++if (await page.getByTestId('admin-mot-de-passe-confirmation').count()) {
++  await page.getByTestId('admin-mot-de-passe-confirmation').fill('MotDePasseLocal94');
++}
++await page.getByTestId('admin-connexion').click();
++await page.waitForTimeout(2500);
++
++const tabs = await page.locator('nav button, [role="tab"]').allInnerTexts().catch(() => []);
++log('onglets :', tabs.join(' | ').replace(/\n/g, ' '));
++
++const payTabCount = await page.getByRole('button', { name: /Paiements/ }).count();
++log('onglet Paiements visible :', payTabCount);
++
++// 3. Code de déverrouillage présent dans le panneau ?
++const codeEl = page.getByTestId('admin-code-cours-test-1');
++log('ligne de code affichée :', await codeEl.count());
++if (await codeEl.count()) log('code =', (await codeEl.innerText()).trim());
++
++const wa = page.getByTestId('admin-whatsapp-cours-test-1');
++log('bouton WhatsApp :', await wa.count(), wa.count() ? '— libellé : ' + (await wa.innerText()).trim() : '');
++
++// 4. Le bouton « Déverrouiller » est-il présent ?
++log('bouton Déverrouiller :', await page.getByRole('button', { name: /Déverrouiller/ }).count());
++
++await page.screenshot({ path: '/home/user/smoke-v94-admin-paiements.png', fullPage: false });
++
++// 5. Rechargement : la session locale doit rester ouverte
++await page.reload({ waitUntil: 'networkidle' });
++await page.waitForTimeout(2000);
++log('session locale conservée après rechargement :', await page.getByRole('button', { name: /Paiements/ }).count() > 0);
++
++log('erreurs JS :', errors.length ? errors.slice(0, 5) : 'aucune');
++await browser.close();
+diff --git a/src/App.tsx b/src/App.tsx
+index cc31103..ca49671 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useEffect, Fragment } from 'react';
++import { useState, useEffect, useRef, Fragment } from 'react';
+ import { HashRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation, Link } from 'react-router-dom';
+ import { useSmartBack, pushNavEntry } from './utils/useSmartBack';
+ import {
+@@ -16,6 +16,7 @@ import {
+   MoonStar,
+   Calculator,
+   CalendarDays,
++  Camera,
+   ChevronLeft,
+   ClipboardList,
+   Cloud,
+@@ -131,6 +132,7 @@ import SectionGuide from './components/SectionGuide';
+ import OfflineBanner from './components/OfflineBanner';
+ import InstallPrompt from './components/InstallPrompt';
+ import { ProgrammesScreen, VideosScreen, AnnoncesScreen, PublicitesScreen } from './components/Resources';
++import VideosPedagogiquesScreen from './components/VideosPedagogiquesScreen';
+ import ModuleScreen from './components/ModuleScreen';
+ import AnnualReportScreen from './components/AnnualReportScreen';
+ import { APP_MODULES, MODULE_TONES, findModule } from './utils/appModules';
+@@ -753,6 +755,14 @@ function HomeScreen() {
+             </span>
+             <span className="text-gray-300 text-xl">›</span>
+           </Link>
++          <Link to="/videos-pedagogiques" className="mt-3 bg-gradient-to-r from-emerald-700 to-teal-700 rounded-xl shadow p-4 flex items-center gap-3">
++            <div className="bg-white/20 p-3 rounded-full"><PlayCircle className="w-7 h-7" /></div>
++            <span className="flex-1 min-w-0 text-white">
++              <span className="font-semibold block">Vidéos pédagogiques</span>
++              <span className="text-white/80 text-xs">Formation des enseignants et leçons pour les élèves</span>
++            </span>
++            <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-amber-950">8</span>
++          </Link>
+           <Link to="/videos" className="mt-3 bg-white rounded-xl shadow-sm p-4 flex items-center gap-3">
+             <div className="bg-red-100 p-3 rounded-full"><PlayCircle className="w-7 h-7 text-red-600" /></div>
+             <div className="flex-1">
+@@ -1241,6 +1251,83 @@ function ClassFormScreen() {
+ }
+ 
+ // Student Management Screen
++
++/* v80 — Champ de date au format français (le navigateur affichait mm/dd/yyyy).
++   Saisie masquée JJ/MM/AAAA ; la valeur transmise reste au format ISO (AAAA-MM-JJ),
++   et le bouton calendrier ouvre le sélecteur natif si l'utilisateur le préfère. */
++function isoVersFr(iso: string): string {
++  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
++  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
++}
++
++function dateFrValide(jour: string, mois: string, annee: string): string | null {
++  const j = Number(jour), mo = Number(mois), a = Number(annee);
++  if (!j || !mo || !a || mo < 1 || mo > 12 || j < 1) return null;
++  if (a < 1900 || a > 2100) return null;
++  const d = new Date(Date.UTC(a, mo - 1, j));
++  if (d.getUTCFullYear() !== a || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== j) return null;
++  return `${annee}-${mois}-${jour}`;
++}
++
++function DateFrField({ value, onChange, className = '' }: { value: string; onChange: (iso: string) => void; className?: string }) {
++  const [texte, setTexte] = useState(() => isoVersFr(value));
++  const selecteur = useRef<HTMLInputElement>(null);
++
++  useEffect(() => { setTexte(isoVersFr(value)); }, [value]);
++
++  function saisie(e: React.ChangeEvent<HTMLInputElement>) {
++    const chiffres = e.target.value.replace(/\D/g, '').slice(0, 8);
++    let affiche = chiffres;
++    if (chiffres.length > 4) affiche = `${chiffres.slice(0, 2)}/${chiffres.slice(2, 4)}/${chiffres.slice(4)}`;
++    else if (chiffres.length > 2) affiche = `${chiffres.slice(0, 2)}/${chiffres.slice(2)}`;
++    setTexte(affiche);
++    if (chiffres.length === 8) {
++      const iso = dateFrValide(chiffres.slice(0, 2), chiffres.slice(2, 4), chiffres.slice(4));
++      onChange(iso || '');
++      if (!iso) setTexte(affiche);
++    } else if (chiffres.length === 0) {
++      onChange('');
++    }
++  }
++
++  return (
++    <div className={`flex items-center gap-2 ${className}`}>
++      <input
++        type="text"
++        inputMode="numeric"
++        placeholder="JJ/MM/AAAA"
++        value={texte}
++        onChange={saisie}
++        className="w-full p-3 border border-gray-300 rounded-lg"
++        aria-label="Date de naissance au format jour/mois/année"
++      />
++      <button
++        type="button"
++        onClick={() => {
++          const el = selecteur.current;
++          if (!el) return;
++          if (typeof (el as any).showPicker === 'function') (el as any).showPicker();
++          else el.click();
++        }}
++        className="shrink-0 p-3 border border-gray-300 rounded-lg bg-white text-slate-600 hover:bg-slate-50"
++        aria-label="Ouvrir le calendrier"
++        title="Ouvrir le calendrier"
++      >
++        <CalendarDays className="w-5 h-5" aria-hidden="true" />
++      </button>
++      <input
++        ref={selecteur}
++        type="date"
++        value={value}
++        onChange={(e) => onChange(e.target.value)}
++        className="sr-only"
++        tabIndex={-1}
++        aria-hidden="true"
++      />
++    </div>
++  );
++}
++
+ function StudentsScreen() {
+   const { id } = useParams();
+   const goBack = useSmartBack();
+@@ -1750,12 +1837,11 @@ function StudentsScreen() {
+                 </div>
+                 <div>
+                   <label className="block text-sm font-medium text-gray-700 mb-1">Date de naissance (facultatif)</label>
+-                  <input
+-                    type="date"
++                  <DateFrField
+                     value={newStudent.dateNaissance}
+-                    onChange={(e) => setNewStudent({ ...newStudent, dateNaissance: e.target.value })}
+-                    className="w-full p-3 border border-gray-300 rounded-lg"
++                    onChange={(iso) => setNewStudent({ ...newStudent, dateNaissance: iso })}
+                   />
++                  <p className="mt-1 text-xs text-gray-500">Jour / Mois / Année — exemple : 14/03/2016</p>
+                 </div>
+               </div>
+ 
+@@ -1768,12 +1854,20 @@ function StudentsScreen() {
+                     <div className="w-16 h-16 rounded-full bg-gray-100 text-gray-400 flex items-center justify-center text-xs">Photo</div>
+                   )}
+                   <div className="flex-1 space-y-2">
+-                    <input
+-                      type="file"
+-                      accept="image/*"
+-                      onChange={(e) => handleStudentPhoto(e.target.files?.[0])}
+-                      className="w-full text-sm"
+-                    />
++                    {/* Libellé français : le navigateur affichait « Choose File / No file chosen ». */}
++                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
++                      <Camera className="h-4 w-4 text-emerald-700" aria-hidden="true" />
++                      Choisir une photo
++                      <input
++                        type="file"
++                        accept="image/*"
++                        onChange={(e) => handleStudentPhoto(e.target.files?.[0])}
++                        className="sr-only"
++                      />
++                    </label>
++                    <p className="text-xs text-slate-500">
++                      {newStudent.photoUrl ? 'Photo prête à être enregistrée.' : 'Aucune photo sélectionnée (facultatif).'}
++                    </p>
+                     {newStudent.photoUrl && (
+                       <button
+                         type="button"
+@@ -3743,6 +3837,7 @@ function AppContent({ onActivated, trialMode = false }: { onActivated?: () => vo
+       <Route path="/class/:id/planification-annuelle" element={<ClassDocumentsScreen type="planification" />} />
+       <Route path="/programmes" element={<ProgrammesScreen />} />
+       <Route path="/videos" element={<VideosScreen />} />
++      <Route path="/videos-pedagogiques" element={<VideosPedagogiquesScreen />} />
+       <Route path="/annonces" element={<AnnoncesScreen />} />
+       <Route path="/publicites" element={<PublicitesScreen />} />
+       <Route path="/boite-outils" element={<TeacherToolkitScreen />} />
+diff --git a/src/components/AccessGate.tsx b/src/components/AccessGate.tsx
+index ed3f0bf..6310e54 100644
+--- a/src/components/AccessGate.tsx
++++ b/src/components/AccessGate.tsx
+@@ -1,6 +1,6 @@
+ import { useState } from 'react';
+ import { Link } from 'react-router-dom';
+-import { BookOpen, Check, Clock, KeyRound, MessageCircle, Sparkles, Trash2, User } from 'lucide-react';
++import { BookOpen, Check, Clock, KeyRound, MessageCircle, RefreshCw, Sparkles, Trash2, User } from 'lucide-react';
+ import { isLegacyActivationCode, verifySignedLicense } from '../utils/license';
+ import { activateLegacyCode, legacyActivationErrorMessage } from '../utils/legacyActivation';
+ import { isSixDigitLegacyLicenseCode } from '../utils/legacyLicense';
+@@ -97,6 +97,31 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
+     onTrialStarted?.();
+   }
+   const [error, setError] = useState('');
++  const [refreshEnCours, setRefreshEnCours] = useState(false);
++
++  /**
++   * Certains messages invitent à « mettre l'application à jour ». On donne
++   * donc un bouton concret : il force la recherche d'un nouveau service
++   * worker, vide le cache de l'application, puis recharge la page. Aucune
++   * donnée locale (classes, notes, abonnement) n'est effacée.
++   */
++  async function actualiserApplication() {
++    setRefreshEnCours(true);
++    try {
++      if ('serviceWorker' in navigator) {
++        const reg = await navigator.serviceWorker.getRegistration();
++        if (reg) {
++          await reg.update().catch(() => undefined);
++          reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
++        }
++      }
++    } catch { /* service worker indisponible */ }
++    try {
++      const noms = await caches.keys();
++      await Promise.all(noms.map((n) => caches.delete(n)));
++    } catch { /* Cache API indisponible */ }
++    window.location.reload();
++  }
+   const [checking, setChecking] = useState(false);
+ 
+   function getAdminContacts(): AdminContact[] {
+@@ -345,7 +370,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
+                 <Clock className="mt-0.5 h-5 w-5 shrink-0 text-[#006b4f]" />
+                 <div className="min-w-0">
+                   <p className="font-black uppercase text-slate-900">
+-                    Essayer gratuitement pendant {TRIAL_HOURS} heures
++                    Essayer gratuitement pendant {TRIAL_HOURS} {TRIAL_HOURS === 1 ? 'heure' : 'heures'}
+                   </p>
+                   <p className="mt-1 text-sm text-slate-700">
+                     Sans code et sans engagement. Découvrez les notes, les bulletins,
+@@ -378,7 +403,7 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
+             <div className="mb-4 rounded-2xl border-2 border-red-300 bg-red-50 p-4" data-testid="essai-termine">
+               <p className="font-black uppercase text-red-800">Votre essai gratuit est terminé</p>
+               <p className="mt-1 text-sm text-red-700">
+-                Les {TRIAL_HOURS} heures d’essai sont écoulées. Vos données restent
++                {TRIAL_HOURS === 1 ? 'L’heure d’essai est écoulée.' : `Les ${TRIAL_HOURS} heures d’essai sont écoulées.`} Vos données restent
+                 enregistrées sur cet appareil : choisissez une formule ci-dessus et
+                 saisissez votre code pour les retrouver intactes.
+               </p>
+@@ -420,6 +445,22 @@ export default function AccessGate({ onActivated, onOpenTeam, onOpenPrincipal, o
+                 ⏳ <strong>Échéance :</strong> pour les anciens codes à six chiffres, la date enregistrée par l’équipe est respectée. Pour un code MSP1, l’accès local dure <strong>{CODE_VALIDITY_DAYS} jours</strong> à partir de l’activation. À l’échéance, contactez l’équipe pour renouveler.
+               </div>
+               {error && <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-600">{error}</p>}
++              {error && /n’est pas configurée|n'est pas configurée|Mettez l’application à jour|Mettez l'application à jour|à jour/i.test(error) && (
++                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
++                  <p className="text-xs text-amber-900">
++                    Votre version de l’application est peut-être ancienne. Lancez la mise à jour : vos classes,
++                    notes et votre abonnement sont conservés.
++                  </p>
++                  <button
++                    onClick={actualiserApplication}
++                    disabled={refreshEnCours}
++                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 py-2.5 font-bold text-white disabled:opacity-60"
++                  >
++                    <RefreshCw className={`h-4 w-4 ${refreshEnCours ? 'animate-spin' : ''}`} />
++                    {refreshEnCours ? 'Mise à jour…' : 'Mettre à jour l’application'}
++                  </button>
++                </div>
++              )}
+               <button onClick={handleActivate} disabled={checking} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#006b4f] py-4 font-black text-white disabled:opacity-50">
+                 <Check className="h-5 w-5" /> {checking ? 'Vérification...' : 'Activer mon accès'}
+               </button>
+diff --git a/src/components/AdminDashboardScreen.tsx b/src/components/AdminDashboardScreen.tsx
+index d5e8b80..fe0ba25 100644
+--- a/src/components/AdminDashboardScreen.tsx
++++ b/src/components/AdminDashboardScreen.tsx
+@@ -20,6 +20,7 @@ import { CourseOffer, loadCourses, saveCourses } from '../utils/courseMarketplac
+ import AdminCultivonsCourses from './AdminCultivonsCourses';
+ import MoocModerationPanel from './MoocModerationPanel';
+ import { clearAdminSession, getAdminSession, isPrincipalAdminSession, isTeamAdminSession, saveAdminSession } from '../utils/adminSession';
++import { hasLocalAdminPassword, setLocalAdminPassword, verifyLocalAdminPassword } from '../utils/adminLocalAuth';
+ import PaymentsAdminPanel from './PaymentsAdminPanel';
+ import SuperAdminDataPanel from './SuperAdminDataPanel';
+ import SchoolTransferPanel from './SchoolTransferPanel';
+@@ -258,7 +259,11 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+     const raw = getAdminSession();
+     // Une ancienne marque locale ne vaut pas une session principale sécurisée.
+     // L’accès principal est rétabli uniquement après validation du cookie serveur.
+-    if (loginMode === 'owner') return '';
++    if (loginMode === 'owner') {
++      // v94 : si le service serveur est absent (paquet statique, hors ligne),
++      // la session principale locale de cet appareil reste valable (TTL 8 h).
++      return isPrincipalAdminSession() && hasLocalAdminPassword() ? 'owner' : '';
++    }
+     if (raw?.startsWith('member:') && isTeamAdminSession()) return raw.slice('member:'.length);
+     return '';
+   };
+@@ -267,6 +272,11 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+   const [password, setPassword] = useState('');
+   const [error, setError] = useState('');
+   const [loginBusy, setLoginBusy] = useState(false);
++  /* v94 : accès de secours hors serveur (paquet statique / hors connexion). */
++  const [offlineMode, setOfflineMode] = useState(false);
++  const [localConfigured, setLocalConfigured] = useState<boolean>(() => hasLocalAdminPassword());
++  const [confirmPassword, setConfirmPassword] = useState('');
++  const [localNotice, setLocalNotice] = useState('');
+   const [serverLicenses, setServerLicenses] = useState<LicenseRow[]>([]);
+   const [licenseApiError, setLicenseApiError] = useState('');
+   const [generatingLicenses, setGeneratingLicenses] = useState(false);
+@@ -327,11 +337,16 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+     setLoginBusy(true);
+     fetch('/api/admin/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+       .then(async (response) => {
+-        if (!response.ok) throw new Error('SESSION_CHECK_FAILED');
++        if (!response.ok) {
++          const err = new Error('SESSION_CHECK_FAILED') as Error & { status?: number };
++          err.status = response.status;
++          throw err;
++        }
+         return response.json();
+       })
+       .then((result: { authenticated?: boolean }) => {
+         if (!live) return;
++        setOfflineMode(false);
+         if (result.authenticated === true) {
+           saveAdminSession('owner');
+           setSessionId('owner');
+@@ -344,12 +359,31 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+           setUnlocked(false);
+         }
+       })
+-      .catch(() => {
++      .catch((err: Error & { status?: number }) => {
+         if (!live) return;
+-        clearAdminSession();
+-        setSessionId('');
+-        setUnlocked(false);
+-        setError('Connexion sécurisée indisponible. Vérifiez votre connexion Internet et la configuration du service, puis réessayez.');
++        const status = err?.status;
++        // Service réellement absent (hébergement statique) : on bascule sur
++        // l'accès local au lieu de bloquer l'administrateur principal.
++        if (status === undefined || status === 404 || status === 405 || status === 501) {
++          setOfflineMode(true);
++          setLocalConfigured(hasLocalAdminPassword());
++          if (hasLocalAdminPassword() && isPrincipalAdminSession()) {
++            setSessionId('owner');
++            setUnlocked(true);
++            setError('');
++          } else {
++            setSessionId('');
++            setUnlocked(false);
++            setError(hasLocalAdminPassword()
++              ? ''
++              : 'Service sécurisé absent sur cet hébergement. Créez le mot de passe administrateur de cet appareil (mode local).');
++          }
++        } else {
++          clearAdminSession();
++          setSessionId('');
++          setUnlocked(false);
++          setError('Connexion sécurisée indisponible. Vérifiez votre connexion Internet et la configuration du service, puis réessayez.');
++        }
+       })
+       .finally(() => { if (live) setLoginBusy(false); });
+     return () => { live = false; };
+@@ -360,6 +394,39 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+     if (loginMode === 'owner') {
+       setLoginBusy(true);
+       setError('');
++      setLocalNotice('');
++      if (offlineMode) {
++        try {
++          if (!localConfigured) {
++            if (input.trim().length < 8) {
++              setError('Choisissez un mot de passe d’au moins 8 caractères.');
++              return;
++            }
++            if (input !== confirmPassword) {
++              setError('Les deux mots de passe ne correspondent pas.');
++              return;
++            }
++            await setLocalAdminPassword(input);
++            setLocalConfigured(true);
++            setConfirmPassword('');
++          } else if (!(await verifyLocalAdminPassword(input))) {
++            setError('Mot de passe local incorrect.');
++            return;
++          }
++          saveAdminSession('owner');
++          setSessionId('owner');
++          setUnlocked(true);
++          setPassword('');
++          setTab('paiements');
++          setError('');
++          setLocalNotice('Mode local : les accès et codes gérés ici restent sur cet appareil.');
++        } catch {
++          setError('Impossible d’enregistrer le mot de passe local sur cet appareil.');
++        } finally {
++          setLoginBusy(false);
++        }
++        return;
++      }
+       try {
+         const response = await fetch('/api/admin/session', {
+           method: 'POST',
+@@ -377,11 +444,15 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+         setSessionId('owner');
+         setUnlocked(true);
+         setPassword('');
+-        setTab('resources');
++        setTab('paiements');
+         setError('');
+         void refreshServerLicenses();
+       } catch {
+-        setError('Impossible de joindre le service sécurisé. Vérifiez votre connexion et réessayez.');
++        setOfflineMode(true);
++        setLocalConfigured(hasLocalAdminPassword());
++        setError(hasLocalAdminPassword()
++          ? 'Service sécurisé injoignable : utilisez le mot de passe local de cet appareil.'
++          : 'Service sécurisé injoignable. Créez le mot de passe administrateur de cet appareil pour continuer hors connexion.');
+       } finally {
+         setLoginBusy(false);
+       }
+@@ -843,8 +914,16 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+               {ownerMode ? 'Entrée réservée au principal.' : 'Saisissez votre code personnel à 6 chiffres.'}
+             </p>
+           </div>
++          {ownerMode && offlineMode && (
++            <div data-testid="admin-mode-local" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
++              <span className="font-bold">Mode local (hors serveur).</span>{' '}
++              {localConfigured
++                ? 'Saisissez le mot de passe administrateur de cet appareil.'
++                : 'Première ouverture hors serveur : choisissez le mot de passe administrateur de cet appareil (8 caractères minimum).'}
++            </div>
++          )}
+           <label className="mb-1 block text-sm font-bold text-slate-700">
+-            {ownerMode ? 'Mot de passe principal' : 'Code personnel de l’équipe'}
++            {ownerMode ? (offlineMode && !localConfigured ? 'Créer le mot de passe administrateur' : 'Mot de passe principal') : 'Code personnel de l’équipe'}
+           </label>
+           <div className="relative mb-3">
+             <KeyRound className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+@@ -857,13 +936,33 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+               onKeyDown={(event) => event.key === 'Enter' && login()}
+               className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-widest"
+               placeholder={ownerMode ? 'Mot de passe' : '000000'}
++              data-testid="admin-mot-de-passe"
+             />
+           </div>
++          {ownerMode && offlineMode && !localConfigured && (
++            <div className="relative mb-3">
++              <KeyRound className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
++              <input
++                type="password"
++                autoComplete="new-password"
++                value={confirmPassword}
++                onChange={(event) => setConfirmPassword(event.target.value)}
++                onKeyDown={(event) => event.key === 'Enter' && login()}
++                className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-widest"
++                placeholder="Confirmer le mot de passe"
++                data-testid="admin-mot-de-passe-confirmation"
++              />
++            </div>
++          )}
+           {!ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Chaque code est individuel et n’ouvre que les fonctions de votre rôle. Si votre code a expiré, contactez le principal.</p>}
+-          {ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Connexion vérifiée par le serveur; Internet est requis pour l’administration et l’émission des codes. Les codes déjà émis restent activables hors connexion.</p>}
++          {ownerMode && !offlineMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Connexion vérifiée par le serveur. L’onglet <span className="font-semibold">Paiements</span> permet de générer le code de déverrouillage d’un contenu payant et de l’envoyer à l’utilisateur.</p>}
++          {ownerMode && offlineMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Les codes émis en mode local ne fonctionnent que sur cet appareil. Pour déverrouiller les contenus de vos utilisateurs, publiez l’administration avec le service sécurisé (déploiement Vercel).</p>}
++          {localNotice && <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-800">{localNotice}</p>}
+           {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>}
+-          <button onClick={login} disabled={loginBusy || (!ownerMode && !teamLoaded)} className="w-full rounded-xl bg-emerald-800 py-3 font-bold text-white disabled:opacity-50">
+-            {loginBusy ? 'Vérification sécurisée…' : ownerMode ? 'Ouvrir l’administration principale' : 'Ouvrir mon espace équipe'}
++          <button onClick={login} disabled={loginBusy || (!ownerMode && !teamLoaded)} data-testid="admin-connexion" className="w-full rounded-xl bg-emerald-800 py-3 font-bold text-white disabled:opacity-50">
++            {loginBusy ? 'Vérification…' : ownerMode
++              ? (offlineMode && !localConfigured ? 'Créer l’accès et ouvrir l’administration' : 'Ouvrir l’administration principale')
++              : 'Ouvrir mon espace équipe'}
+           </button>
+           <button
+             type="button"
+@@ -873,6 +972,25 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
+           >
+             Retour à l’écran d’activation
+           </button>
++          {ownerMode && offlineMode && localConfigured && (
++            <button
++              type="button"
++              onClick={() => {
++                try { localStorage.removeItem('msp_admin_local_password'); } catch { /* ignore */ }
++                clearAdminSession();
++                setLocalConfigured(false);
++                setSessionId('');
++                setUnlocked(false);
++                setPassword('');
++                setConfirmPassword('');
++                setError('');
++                setLocalNotice('Accès local réinitialisé : choisissez un nouveau mot de passe administrateur.');
++              }}
++              className="mt-3 w-full py-2 text-xs font-semibold text-slate-500 underline underline-offset-4"
++            >
++              Mot de passe local oublié ? Réinitialiser cet appareil
++            </button>
++          )}
+           <div className="mt-3 flex justify-center gap-4 text-xs">
+             <button onClick={() => navigate(ownerMode ? '/equipe' : '/admin-dashboard')} className="text-emerald-800 underline underline-offset-4">
+               {ownerMode ? 'Accès équipe' : 'Accès principal'}
+diff --git a/src/components/InstallPrompt.tsx b/src/components/InstallPrompt.tsx
+index 6debe67..e882dfd 100644
+--- a/src/components/InstallPrompt.tsx
++++ b/src/components/InstallPrompt.tsx
+@@ -22,6 +22,13 @@ export function isIOS(): boolean {
+   return iOSClassic || iPadOS;
+ }
+ 
++/** Navigateurs qui savent réellement installer une PWA (pas Firefox). */
++export function isInstallableBrowser(): boolean {
++  const ua = navigator.userAgent || '';
++  if (/Firefox|FxiOS/.test(ua)) return false;
++  return /Chrome|CriOS|Chromium|Edg|OPR|SamsungBrowser|Android/.test(ua);
++}
++
+ export function isStandalone(): boolean {
+   const nav = navigator as Navigator & { standalone?: boolean };
+   return window.matchMedia?.('(display-mode: standalone)')?.matches === true || nav.standalone === true;
+@@ -47,7 +54,20 @@ export default function InstallPrompt() {
+       setVisible(true);
+     };
+     window.addEventListener('beforeinstallprompt', onPrompt);
+-    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
++    /*
++     * Chrome n'émet `beforeinstallprompt` que dans certaines conditions
++     * (engagement, application déjà installée, WebView…). Sans ce repli,
++     * l'invitation n'apparaissait jamais pour un nouvel utilisateur : on
++     * l'affiche donc aussi, avec la marche à suivre, sur les navigateurs
++     * capables d'installer une application.
++     */
++    const repli = window.setTimeout(() => {
++      if (isInstallableBrowser()) setVisible(true);
++    }, 2000);
++    return () => {
++      window.clearTimeout(repli);
++      window.removeEventListener('beforeinstallprompt', onPrompt);
++    };
+   }, []);
+ 
+   function dismiss() {
+@@ -55,9 +75,13 @@ export default function InstallPrompt() {
+     try { localStorage.setItem(DISMISS_KEY, 'true'); } catch { /* ignore */ }
+   }
+ 
++  const [showDesktopHelp, setShowDesktopHelp] = useState(false);
++
+   async function install() {
+     if (isIOS()) { setShowIOSHelp(true); return; }
+-    if (!deferred) return;
++    // Pas d'événement natif (Chrome desktop, WebView, bannière déjà utilisée) :
++    // on explique comment installer à la main.
++    if (!deferred) { setShowDesktopHelp(true); return; }
+     await deferred.prompt();
+     try { await deferred.userChoice; } catch { /* ignore */ }
+     setDeferred(null);
+@@ -86,6 +110,38 @@ export default function InstallPrompt() {
+         </button>
+       </div>
+ 
++      {showDesktopHelp && (
++        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-4 print:hidden" onClick={() => setShowDesktopHelp(false)}>
++          <div className="bg-white rounded-2xl max-w-md w-full p-5" onClick={e => e.stopPropagation()}>
++            <div className="flex items-center gap-2 mb-3">
++              <Download className="w-6 h-6 text-emerald-600" />
++              <h2 className="font-bold text-lg text-gray-900">Installer l’application</h2>
++            </div>
++            <p className="text-sm text-gray-600 mb-3">
++              Votre navigateur ne propose pas l’installation automatique. Voici la marche à suivre :
++            </p>
++            <ol className="space-y-3 text-sm text-gray-800">
++              <li className="flex gap-3">
++                <span className="bg-emerald-100 text-emerald-700 font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0">1</span>
++                <span>Sur <strong>Android (Chrome)</strong> : menu <strong>⋮</strong> en haut à droite, puis <strong>« Installer l’application »</strong> ou <strong>« Ajouter à l’écran d’accueil »</strong>.</span>
++              </li>
++              <li className="flex gap-3">
++                <span className="bg-emerald-100 text-emerald-700 font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0">2</span>
++                <span>Sur <strong>ordinateur (Chrome / Edge)</strong> : icône d’installation dans la barre d’adresse, ou menu ⋮ → <strong>« Installer Master Soutien Pédagogique »</strong>.</span>
++              </li>
++              <li className="flex gap-3">
++                <span className="bg-emerald-100 text-emerald-700 font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0">3</span>
++                <span>L’icône <strong>Master Soutien</strong> s’ajoute à votre écran : elle s’ouvre en plein écran et fonctionne <strong>hors connexion</strong>.</span>
++              </li>
++            </ol>
++            <div className="grid grid-cols-2 gap-2 mt-4">
++              <button onClick={() => { setShowDesktopHelp(false); dismiss(); }} className="bg-gray-100 text-gray-700 py-3 rounded-xl font-semibold">Ne plus afficher</button>
++              <button onClick={() => setShowDesktopHelp(false)} className="bg-emerald-600 text-white py-3 rounded-xl font-semibold">J’ai compris</button>
++            </div>
++          </div>
++        </div>
++      )}
++
+       {showIOSHelp && (
+         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-4 print:hidden" onClick={() => setShowIOSHelp(false)}>
+           <div className="bg-white rounded-2xl max-w-md w-full p-5" onClick={e => e.stopPropagation()}>
+diff --git a/src/components/PaymentsAdminPanel.tsx b/src/components/PaymentsAdminPanel.tsx
+index a121dc8..dc36561 100644
+--- a/src/components/PaymentsAdminPanel.tsx
++++ b/src/components/PaymentsAdminPanel.tsx
+@@ -4,7 +4,7 @@
+  */
+ 
+ import { useState } from 'react';
+-import { CheckCircle2, Copy, Lock, Unlock, Wallet } from 'lucide-react';
++import { CheckCircle2, Copy, Lock, MessageCircle, Unlock, Wallet } from 'lucide-react';
+ import {
+   PaymentContact, getPaymentContact, loadPaymentRequests, loadUnlocks,
+   markRequestPaid, grantUnlock, revokeUnlock, savePaymentContact, unlockCodeFor,
+@@ -31,6 +31,21 @@ export default function PaymentsAdminPanel() {
+     void copyText(text);
+   }
+ 
++  /** Ouvre WhatsApp (sélecteur de contact) avec le code et le mode d'emploi. */
++  function sendByWhatsApp(code: string, title: string, deviceId: string, price: string) {
++    const message = [
++      `Bonjour, votre paiement pour « ${title} »${price ? ` (${price} FCFA)` : ''} est bien reçu.`,
++      '',
++      `Voici votre code de déverrouillage : ${code}`,
++      '',
++      `Identifiant de votre appareil : ${deviceId}`,
++      'Dans l’application, ouvrez le contenu concerné, puis saisissez ce code dans la fenêtre de déverrouillage pour télécharger le document complet.',
++      '',
++      'Master Soutien Pédagogique',
++    ].join('\n');
++    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
++  }
++
+   return (
+     <div className="space-y-4">
+       {/* Coordonnées */}
+@@ -57,9 +72,14 @@ export default function PaymentsAdminPanel() {
+       {/* Demandes */}
+       <section className="bg-white rounded-2xl shadow-sm p-4">
+         <h3 className="font-bold text-gray-800 mb-1">Demandes d’accès ({requests.length})</h3>
+-        <p className="text-xs text-gray-500 mb-3">
+-          Après encaissement, communiquez le code à l’utilisateur ou déverrouillez directement.
++        <p className="text-xs text-gray-500 mb-2">
++          Après encaissement : générez le code, envoyez-le par WhatsApp, ou déverrouillez directement.
+         </p>
++        <ol className="mb-3 grid gap-1 rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] leading-relaxed text-amber-900">
++          <li><span className="font-bold">1.</span> Vérifiez le paiement (Mobile Money / espèces).</li>
++          <li><span className="font-bold">2.</span> Le code ci-dessous correspond à ce contenu et à l’identifiant de l’utilisateur.</li>
++          <li><span className="font-bold">3.</span> « Envoyer par WhatsApp » transmet le code ; l’utilisateur le saisit pour télécharger.</li>
++        </ol>
+         {requests.length === 0 && <p className="text-sm text-gray-400">Aucune demande pour le moment.</p>}
+         <div className="space-y-2">
+           {requests.map((r) => {
+@@ -80,9 +100,16 @@ export default function PaymentsAdminPanel() {
+                 </div>
+                 <div className="mt-2 flex items-center gap-2 bg-gray-50 rounded-lg p-2">
+                   <span className="text-xs text-gray-500">Code :</span>
+-                  <code className="font-mono font-bold text-gray-900">{code}</code>
++                  <code data-testid={`admin-code-${r.contentId}`} className="font-mono font-bold text-gray-900">{code}</code>
+                   <button onClick={() => copy(code)} className="p-1 text-gray-500" aria-label="Copier le code"><Copy className="w-4 h-4" /></button>
+                 </div>
++                <button
++                  onClick={() => sendByWhatsApp(code, r.title, r.deviceId, r.price)}
++                  data-testid={`admin-whatsapp-${r.contentId}`}
++                  className="mt-2 w-full bg-[#25D366] text-white py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5"
++                >
++                  <MessageCircle className="w-4 h-4" /> Envoyer le code par WhatsApp
++                </button>
+                 <div className="grid grid-cols-2 gap-2 mt-2">
+                   <button
+                     onClick={() => { markRequestPaid(r.contentId); grantUnlock(r.contentId, r.kind, r.title, 'admin'); setUnlocks(loadUnlocks()); setRequests(loadPaymentRequests()); }}
+@@ -113,10 +140,18 @@ export default function PaymentsAdminPanel() {
+         <input value={manualContent} onChange={(e) => setManualContent(e.target.value)} placeholder="Identifiant du cours / livre" className="w-full p-3 border rounded-lg mb-2" />
+         <input value={manualDevice} onChange={(e) => setManualDevice(e.target.value.toUpperCase())} placeholder="Identifiant de l’utilisateur (MSP-XXXXX-XXXXX)" className="w-full p-3 border rounded-lg mb-2 font-mono" />
+         {manualContent && manualDevice && (
+-          <div className="flex items-center gap-2 bg-emerald-50 rounded-lg p-3">
+-            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+-            <code className="font-mono font-bold text-emerald-900 text-lg">{unlockCodeFor(manualContent.trim(), manualDevice.trim())}</code>
+-            <button onClick={() => copy(unlockCodeFor(manualContent.trim(), manualDevice.trim()))} className="p-1 text-emerald-700" aria-label="Copier"><Copy className="w-4 h-4" /></button>
++          <div className="space-y-2">
++            <div className="flex items-center gap-2 bg-emerald-50 rounded-lg p-3">
++              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
++              <code data-testid="admin-code-manuel" className="font-mono font-bold text-emerald-900 text-lg">{unlockCodeFor(manualContent.trim(), manualDevice.trim())}</code>
++              <button onClick={() => copy(unlockCodeFor(manualContent.trim(), manualDevice.trim()))} className="p-1 text-emerald-700" aria-label="Copier"><Copy className="w-4 h-4" /></button>
++            </div>
++            <button
++              onClick={() => sendByWhatsApp(unlockCodeFor(manualContent.trim(), manualDevice.trim()), manualContent.trim(), manualDevice.trim(), '')}
++              className="w-full bg-[#25D366] text-white py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5"
++            >
++              <MessageCircle className="w-4 h-4" /> Envoyer ce code par WhatsApp
++            </button>
+           </div>
+         )}
+       </section>
+diff --git a/src/components/UpdateBanner.tsx b/src/components/UpdateBanner.tsx
+index 46b993e..7140838 100644
+--- a/src/components/UpdateBanner.tsx
++++ b/src/components/UpdateBanner.tsx
+@@ -51,7 +51,26 @@ export default function UpdateBanner() {
+       });
+     }).catch(() => { /* service worker indisponible : rien à signaler */ });
+ 
+-    return () => { annule = true; };
++    /*
++     * Une application installée sur l'écran d'accueil peut rester ouverte
++     * des jours : sans interrogation régulière du serveur, le navigateur ne
++     * découvre la nouvelle version que très tard (voire jamais). On vérifie
++     * donc à l'ouverture, au retour sur l'onglet, et toutes les 15 minutes.
++     */
++    const verifier = () => {
++      navigator.serviceWorker.getRegistration()
++        .then((reg) => reg?.update())
++        .catch(() => undefined);
++    };
++    const surVisibilite = () => { if (document.visibilityState === 'visible') verifier(); };
++    const minuterie = window.setInterval(verifier, 15 * 60 * 1000);
++    document.addEventListener('visibilitychange', surVisibilite);
++
++    return () => {
++      annule = true;
++      window.clearInterval(minuterie);
++      document.removeEventListener('visibilitychange', surVisibilite);
++    };
+   }, []);
+ 
+   function mettreAJour() {
+diff --git a/src/components/VideosPedagogiquesScreen.tsx b/src/components/VideosPedagogiquesScreen.tsx
+new file mode 100644
+index 0000000..71c5161
+--- /dev/null
++++ b/src/components/VideosPedagogiquesScreen.tsx
+@@ -0,0 +1,365 @@
++/**
++ * ÉCRAN « VIDÉOS PÉDAGOGIQUES »
++ *
++ * Bibliothèque de capsules vidéo de l'application :
++ *  - les capsules de formation déjà tournées (fichiers Google Drive, lues
++ *    directement dans l'application) ;
++ *  - le catalogue des vidéos prévues, classé par thème, avec un état
++ *    « Bientôt disponible » tant que le fichier n'est pas livré.
++ *
++ * Les données vivent dans `src/data/pedagoVideos.ts` : pour publier une
++ * nouvelle vidéo, il suffit d'y renseigner son identifiant Drive et de
++ * passer `dispo` à true.
++ */
++import { useEffect, useMemo, useState } from 'react';
++import {
++  ChevronLeft, Search, PlayCircle, Clock, GraduationCap, Users, Star, X,
++  ExternalLink, Film, WifiOff, CheckCircle2, BookOpen,
++} from 'lucide-react';
++import { useSmartBack } from '../utils/useSmartBack';
++import {
++  PEDAGO_THEMES, PEDAGO_VIDEOS, PedagoVideo, drivePreviewUrl, driveThumbUrl,
++} from '../data/pedagoVideos';
++
++const FAVS_KEY = 'msp_pedago_favoris';
++
++type Filtre = 'tout' | 'dispo' | 'formation' | 'lecons' | 'favoris';
++
++const FILTRES: { id: Filtre; label: string }[] = [
++  { id: 'tout', label: 'Tout' },
++  { id: 'dispo', label: 'Disponibles' },
++  { id: 'formation', label: 'Formation' },
++  { id: 'lecons', label: 'Leçons' },
++  { id: 'favoris', label: 'Mes vidéos' },
++];
++
++function lireFavoris(): string[] {
++  try {
++    const brut = localStorage.getItem(FAVS_KEY);
++    const liste = brut ? JSON.parse(brut) : [];
++    return Array.isArray(liste) ? liste.filter((x): x is string => typeof x === 'string') : [];
++  } catch {
++    return [];
++  }
++}
++
++export default function VideosPedagogiquesScreen() {
++  const goBack = useSmartBack();
++  const [recherche, setRecherche] = useState('');
++  const [filtre, setFiltre] = useState<Filtre>('tout');
++  const [theme, setTheme] = useState('Tous les thèmes');
++  const [favoris, setFavoris] = useState<string[]>([]);
++  const [lecture, setLecture] = useState<PedagoVideo | null>(null);
++  const [apercu, setApercu] = useState<PedagoVideo | null>(null);
++  const [enLigne, setEnLigne] = useState(true);
++
++  useEffect(() => {
++    setFavoris(lireFavoris());
++    const majReseau = () => setEnLigne(navigator.onLine);
++    majReseau();
++    window.addEventListener('online', majReseau);
++    window.addEventListener('offline', majReseau);
++    return () => {
++      window.removeEventListener('online', majReseau);
++      window.removeEventListener('offline', majReseau);
++    };
++  }, []);
++
++  const nbDispo = useMemo(() => PEDAGO_VIDEOS.filter((v) => v.dispo).length, []);
++  const nbPrevu = PEDAGO_VIDEOS.length - nbDispo;
++
++  function basculerFavori(code: string) {
++    setFavoris((actuels) => {
++      const suivant = actuels.includes(code)
++        ? actuels.filter((c) => c !== code)
++        : [...actuels, code];
++      try { localStorage.setItem(FAVS_KEY, JSON.stringify(suivant)); } catch { /* stockage plein */ }
++      return suivant;
++    });
++  }
++
++  function ouvrir(video: PedagoVideo) {
++    if (!video.dispo || !video.driveId) {
++      setApercu(video);
++      return;
++    }
++    setLecture(video);
++  }
++
++  const resultats = useMemo(() => {
++    const q = recherche.trim().toLowerCase();
++    return PEDAGO_VIDEOS.filter((v) => {
++      if (filtre === 'dispo' && !v.dispo) return false;
++      if (filtre === 'formation' && v.public !== 'Enseignants') return false;
++      if (filtre === 'lecons' && v.public !== 'Élèves') return false;
++      if (filtre === 'favoris' && !favoris.includes(v.code)) return false;
++      if (theme !== 'Tous les thèmes' && v.theme !== theme) return false;
++      if (!q) return true;
++      return `${v.titre} ${v.objectif} ${v.code} ${v.theme} ${v.niveau}`
++        .toLowerCase()
++        .includes(q);
++    }).sort((a, b) => {
++      if (a.dispo !== b.dispo) return a.dispo ? -1 : 1;
++      if (a.theme !== b.theme) return PEDAGO_THEMES.indexOf(a.theme) - PEDAGO_THEMES.indexOf(b.theme);
++      return a.code.localeCompare(b.code);
++    });
++  }, [recherche, filtre, theme, favoris]);
++
++  return (
++    <div className="min-h-screen bg-gray-50">
++      <header className="sticky top-0 z-20 bg-emerald-700 text-white p-4 shadow">
++        <div className="flex items-center gap-3">
++          <button onClick={() => goBack()} className="p-2 bg-white/20 rounded-lg" aria-label="Retour">
++            <ChevronLeft className="w-6 h-6" />
++          </button>
++          <div className="min-w-0">
++            <h1 className="text-lg font-bold leading-tight">Vidéos pédagogiques</h1>
++            <p className="text-white/80 text-sm truncate">Formation des enseignants &amp; leçons pour les élèves</p>
++          </div>
++        </div>
++      </header>
++
++      <main className="p-4 pb-28">
++        {/* Bandeau de synthèse */}
++        <section className="rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-4 shadow">
++          <div className="flex items-center gap-2">
++            <Film className="w-5 h-5" />
++            <span className="font-bold">La vidéothèque</span>
++          </div>
++          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
++            <div className="rounded-xl bg-white/15 p-2">
++              <div className="text-xl font-black">{nbDispo}</div>
++              <div className="text-[11px] leading-tight text-white/85">disponibles</div>
++            </div>
++            <div className="rounded-xl bg-white/15 p-2">
++              <div className="text-xl font-black">{nbPrevu}</div>
++              <div className="text-[11px] leading-tight text-white/85">en préparation</div>
++            </div>
++            <div className="rounded-xl bg-white/15 p-2">
++              <div className="text-xl font-black">{PEDAGO_THEMES.length}</div>
++              <div className="text-[11px] leading-tight text-white/85">thèmes</div>
++            </div>
++          </div>
++          {!enLigne && (
++            <p className="mt-3 flex items-center gap-2 rounded-lg bg-amber-400/20 p-2 text-xs text-amber-50">
++              <WifiOff className="w-4 h-4 shrink-0" />
++              Hors connexion : les vidéos déjà regardées restent accessibles, les autres nécessitent Internet.
++            </p>
++          )}
++        </section>
++
++        {/* Recherche */}
++        <div className="relative mt-4">
++          <Search className="w-5 h-5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
++          <input
++            type="search"
++            value={recherche}
++            onChange={(e) => setRecherche(e.target.value)}
++            placeholder="Rechercher un titre, un thème, un niveau…"
++            data-testid="pedago-recherche"
++            className="w-full pl-10 pr-4 py-3 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
++          />
++        </div>
++
++        {/* Filtres */}
++        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
++          {FILTRES.map((f) => (
++            <button
++              key={f.id}
++              onClick={() => setFiltre(f.id)}
++              data-testid={`pedago-filtre-${f.id}`}
++              className={`px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap border ${
++                filtre === f.id
++                  ? 'bg-emerald-700 text-white border-emerald-700'
++                  : 'bg-white text-gray-600 border-gray-200'
++              }`}
++            >
++              {f.label}
++              {f.id === 'favoris' && favoris.length > 0 ? ` (${favoris.length})` : ''}
++            </button>
++          ))}
++        </div>
++
++        <select
++          value={theme}
++          onChange={(e) => setTheme(e.target.value)}
++          data-testid="pedago-theme"
++          className="mt-3 w-full rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-700"
++        >
++          <option>Tous les thèmes</option>
++          {PEDAGO_THEMES.map((t) => <option key={t}>{t}</option>)}
++        </select>
++
++        <p className="mt-3 text-xs text-gray-500">
++          {resultats.length} vidéo{resultats.length > 1 ? 's' : ''} affichée{resultats.length > 1 ? 's' : ''}
++        </p>
++
++        {/* Liste */}
++        <div className="mt-2 space-y-3">
++          {resultats.map((v) => (
++            <article
++              key={v.code}
++              className="bg-white rounded-2xl shadow-sm p-3 flex gap-3"
++            >
++              <button
++                onClick={() => ouvrir(v)}
++                data-testid={`pedago-carte-${v.code}`}
++                className="relative w-28 h-20 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center"
++                aria-label={v.dispo ? `Regarder ${v.titre}` : `Détails de ${v.titre}`}
++              >
++                {v.dispo && v.driveId && (
++                  <img
++                    src={driveThumbUrl(v.driveId)}
++                    alt=""
++                    loading="lazy"
++                    className="absolute inset-0 w-full h-full object-cover"
++                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
++                  />
++                )}
++                {!v.dispo && <Film className="w-8 h-8 text-white/80" />}
++                {v.dispo && (
++                  <span className="absolute inset-0 bg-black/25 flex items-center justify-center">
++                    <PlayCircle className="w-9 h-9 text-white drop-shadow" />
++                  </span>
++                )}
++                <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-white">
++                  {v.duree}
++                </span>
++              </button>
++
++              <div className="min-w-0 flex-1">
++                <div className="flex items-start gap-2">
++                  <button onClick={() => ouvrir(v)} className="min-w-0 flex-1 text-left">
++                    <div className="flex items-center gap-1.5">
++                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">{v.code}</span>
++                      {v.dispo ? (
++                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Disponible</span>
++                      ) : (
++                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Bientôt</span>
++                      )}
++                    </div>
++                    <h2 className="mt-1 text-sm font-bold leading-tight text-gray-900">{v.titre}</h2>
++                    <p className="mt-1 line-clamp-2 text-xs text-gray-500">{v.objectif}</p>
++                  </button>
++                  <button
++                    onClick={() => basculerFavori(v.code)}
++                    aria-label={favoris.includes(v.code) ? 'Retirer de mes vidéos' : 'Ajouter à mes vidéos'}
++                    data-testid={`pedago-favori-${v.code}`}
++                    className="p-1.5 rounded-lg hover:bg-gray-100"
++                  >
++                    <Star
++                      className={`w-5 h-5 ${favoris.includes(v.code) ? 'text-amber-400 fill-amber-400' : 'text-gray-300'}`}
++                    />
++                  </button>
++                </div>
++
++                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
++                  <span className="inline-flex items-center gap-1">
++                    {v.public === 'Enseignants' ? <GraduationCap className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
++                    {v.public}
++                  </span>
++                  <span className="inline-flex items-center gap-1"><Users className="w-3.5 h-3.5" />{v.niveau}</span>
++                  <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{v.duree}</span>
++                </div>
++              </div>
++            </article>
++          ))}
++
++          {resultats.length === 0 && (
++            <div className="rounded-2xl bg-white p-6 text-center shadow-sm">
++              <Film className="mx-auto w-10 h-10 text-gray-300" />
++              <p className="mt-2 font-semibold text-gray-700">Aucune vidéo ne correspond</p>
++              <p className="mt-1 text-sm text-gray-500">Essayez un autre mot-clé ou retirez un filtre.</p>
++            </div>
++          )}
++        </div>
++
++        <p className="mt-5 text-center text-xs text-gray-400">
++          Les vidéos sont hébergées sur Google Drive et lues dans l’application. Une connexion Internet est
++          nécessaire pour un premier visionnage.
++        </p>
++      </main>
++
++      {/* Lecteur */}
++      {lecture && lecture.driveId && (
++        <div
++          className="fixed inset-0 z-50 flex flex-col bg-black/85 p-3"
++          onClick={() => setLecture(null)}
++          data-testid="pedago-lecteur"
++        >
++          <div className="flex items-start justify-between gap-2 text-white">
++            <div className="min-w-0">
++              <p className="text-xs text-white/70">{lecture.code} · {lecture.public} · {lecture.niveau}</p>
++              <h2 className="truncate text-base font-bold">{lecture.titre}</h2>
++            </div>
++            <button onClick={() => setLecture(null)} className="rounded-lg bg-white/15 p-2" aria-label="Fermer">
++              <X className="w-5 h-5" />
++            </button>
++          </div>
++          <div className="mt-3 w-full overflow-hidden rounded-xl bg-black" style={{ aspectRatio: '16 / 9' }} onClick={(e) => e.stopPropagation()}>
++            <iframe
++              src={drivePreviewUrl(lecture.driveId)}
++              title={lecture.titre}
++              allow="autoplay; fullscreen"
++              allowFullScreen
++              className="h-full w-full"
++            />
++          </div>
++          <p className="mt-3 text-sm text-white/80">{lecture.objectif}</p>
++          <a
++            href={`https://drive.google.com/file/d/${lecture.driveId}/view`}
++            target="_blank"
++            rel="noreferrer"
++            className="mt-3 inline-flex items-center gap-2 self-start rounded-lg bg-white/15 px-3 py-2 text-sm text-white"
++            onClick={(e) => e.stopPropagation()}
++          >
++            <ExternalLink className="w-4 h-4" /> Ouvrir dans Google Drive
++          </a>
++        </div>
++      )}
++
++      {/* Fiche d'une vidéo encore en préparation */}
++      {apercu && (
++        <div className="fixed inset-0 z-50 flex items-end bg-black/60 p-3 sm:items-center sm:justify-center" onClick={() => setApercu(null)}>
++          <div className="w-full max-w-md rounded-2xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
++            <div className="flex items-start justify-between gap-3">
++              <div>
++                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500">Bientôt disponible</span>
++                <h2 className="mt-2 text-lg font-bold text-gray-900">{apercu.titre}</h2>
++              </div>
++              <button onClick={() => setApercu(null)} className="rounded-lg bg-gray-100 p-2" aria-label="Fermer">
++                <X className="w-5 h-5 text-gray-500" />
++              </button>
++            </div>
++            <p className="mt-2 text-sm text-gray-600">{apercu.objectif}</p>
++            <dl className="mt-3 grid grid-cols-2 gap-2 text-xs text-gray-600">
++              <div className="rounded-lg bg-gray-50 p-2"><dt className="text-gray-400">Code</dt><dd className="font-semibold">{apercu.code}</dd></div>
++              <div className="rounded-lg bg-gray-50 p-2"><dt className="text-gray-400">Durée prévue</dt><dd className="font-semibold">{apercu.duree}</dd></div>
++              <div className="rounded-lg bg-gray-50 p-2"><dt className="text-gray-400">Public</dt><dd className="font-semibold">{apercu.public}</dd></div>
++              <div className="rounded-lg bg-gray-50 p-2"><dt className="text-gray-400">Niveau</dt><dd className="font-semibold">{apercu.niveau}</dd></div>
++            </dl>
++            <p className="mt-3 text-xs text-gray-500">
++              Vague de production n°{apercu.priorite}. Cette capsule sera ajoutée à la vidéothèque dès son tournage.
++            </p>
++            <div className="mt-4 grid grid-cols-2 gap-2">
++              <button
++                onClick={() => { basculerFavori(apercu.code); setApercu(null); }}
++                className="flex items-center justify-center gap-2 rounded-xl bg-amber-100 py-3 text-sm font-bold text-amber-900"
++              >
++                <Star className="w-4 h-4" /> {favoris.includes(apercu.code) ? 'Retirer' : 'Suivre'}
++              </button>
++              <button onClick={() => setApercu(null)} className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white">
++                J’ai compris
++              </button>
++            </div>
++          </div>
++        </div>
++      )}
++
++      {/* repère visuel discret, jamais bloquant */}
++      {lecture && !lecture.driveId && (
++        <span className="hidden"><CheckCircle2 /></span>
++      )}
++    </div>
++  );
++}
+diff --git a/src/data/pedagoVideos.ts b/src/data/pedagoVideos.ts
+new file mode 100644
+index 0000000..6d0df44
+--- /dev/null
++++ b/src/data/pedagoVideos.ts
+@@ -0,0 +1,255 @@
++/**
++ * CATALOGUE DES VIDÉOS PÉDAGOGIQUES
++ *
++ * 8 capsules déjà tournées (fichiers Drive, lecture dans l'application) et
++ * 100 vidéos prévues, classées en 12 thèmes (voir videos/catalogue).
++ *
++ * Pour rendre une vidéo disponible : renseigner `driveId` (identifiant du fichier
++ * Google Drive partagé en lecture) et passer `dispo` à true. Aucun autre
++ * changement n'est nécessaire : l'écran s'adapte automatiquement.
++ */
++
++export interface PedagoVideo {
++  code: string;
++  theme: string;
++  titre: string;
++  public: 'Enseignants' | 'Élèves';
++  niveau: string;
++  objectif: string;
++  duree: string;
++  priorite: 1 | 2 | 3;
++  dispo: boolean;
++  driveId: string | null;
++  secondes: number;
++}
++
++export const PEDAGO_VIDEOS: PedagoVideo[] = [
++  { code: 'V-01', theme: 'Vidéos déjà en ligne', titre: 'Enseigner n\'est pas apprendre', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Comprendre la différence entre ce que l\'enseignant expose et ce que l\'élève apprend réellement.', duree: '4 min 44', priorite: 1, dispo: true, driveId: '1ZvO91WqW7q1aGlxWOK1Y-LJaBTmUHzoj', secondes: 284 },
++  { code: 'V-02', theme: 'Vidéos déjà en ligne', titre: 'Les styles d\'enseignement', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Identifier son style dominant (directif, participatif, laisser-faire) et ses effets sur la classe.', duree: '2 min 50', priorite: 1, dispo: true, driveId: '1NtPSONtYZH4mkB1lHhOwyLjfgEXv4MMK', secondes: 169 },
++  { code: 'V-03', theme: 'Vidéos déjà en ligne', titre: 'Méthode Montessori', public: 'Enseignants', niveau: 'Maternel → CE1',
++    objectif: 'Découvrir les principes Montessori applicables en classe multigrade.', duree: '2 min 51', priorite: 1, dispo: true, driveId: '1ijxQRf81vdtjbDfb7pQDNqZGig29smoa', secondes: 171 },
++  { code: 'V-04', theme: 'Vidéos déjà en ligne', titre: 'Conscience phonologique', public: 'Enseignants', niveau: 'Maternel → CP',
++    objectif: 'Faire entendre les sons de la langue avant d\'entrer dans le code écrit.', duree: '0 min 39', priorite: 1, dispo: true, driveId: '1wSdoLmdjBrKn9XJmoGVUI3RshcuztbuJ', secondes: 39 },
++  { code: 'V-05', theme: 'Vidéos déjà en ligne', titre: 'Lecture par syllabes', public: 'Enseignants', niveau: 'CP → CE1',
++    objectif: 'Voir concrètement la combinatoire consonne + voyelle en classe.', duree: '0 min 17', priorite: 1, dispo: true, driveId: '1RO8-FyRwp1mjYAKyEIflO2uqBFpr8cNf', secondes: 17 },
++  { code: 'V-06', theme: 'Vidéos déjà en ligne', titre: 'La métacognition', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Comprendre comment faire réfléchir l\'élève sur sa propre façon d\'apprendre.', duree: '0 min 56', priorite: 1, dispo: true, driveId: '1REqJRjbrVlBv_ZLoFXcfpsKD8-PMGb4f', secondes: 56 },
++  { code: 'V-07', theme: 'Vidéos déjà en ligne', titre: 'Dyslexie', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Reconnaître les signes de la dyslexie et les premiers aménagements à mettre en place.', duree: '1 min 00', priorite: 1, dispo: true, driveId: '1u0I88xMsNOItpCVsqybhyamE8ld9XoUv', secondes: 60 },
++  { code: 'V-08', theme: 'Vidéos déjà en ligne', titre: 'Personnes évitant', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Comprendre l\'élève qui évite la tâche et ajuster la demande.', duree: '1 min 00', priorite: 1, dispo: true, driveId: '1v62-qMmXGNQJuPyE_vEouXhaxnBCfSif', secondes: 60 },
++  { code: 'A-01', theme: 'A. Comprendre comment on apprend', titre: 'Le cerveau qui apprend : les trois mémoires', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Distinguer mémoire sensorielle, mémoire de travail et mémoire à long terme pour doser ce qu\'on demande aux élèves.', duree: '2 min', priorite: 1, dispo: true, driveId: '1hiYOfYhddFqNpwIIce_a879hPTkzIEG9', secondes: 118 },
++  { code: 'A-02', theme: 'A. Comprendre comment on apprend', titre: 'La charge cognitive : pourquoi la classe décroche', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Repérer les surcharges (consignes empilées, tableau encombré) et alléger la tâche sans l\'appauvrir.', duree: '2 min', priorite: 1, dispo: true, driveId: '1KONxhBH0U9h_DTV0bXybSHwRZsZcksMo', secondes: 110 },
++  { code: 'A-03', theme: 'A. Comprendre comment on apprend', titre: 'La répétition espacée : réviser sans oublier', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Programmer trois retours (J+1, J+7, J+30) sur une même notion au lieu d\'une seule séance.', duree: '2 min', priorite: 2, dispo: true, driveId: '1EcK2TAL778XRo4O6vqIIgAs5uc5vPD1c', secondes: 99 },
++  { code: 'A-04', theme: 'A. Comprendre comment on apprend', titre: 'Le rappel actif : faire retrouver plutôt que redire', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Remplacer la relecture par des questions courtes qui obligent l\'élève à reconstruire le savoir.', duree: '2 min', priorite: 1, dispo: true, driveId: '1XkhW75_OjEVwj_Uw021-pil5yuoslJIS', secondes: 100 },
++  { code: 'A-05', theme: 'A. Comprendre comment on apprend', titre: 'L\'erreur, un matériau d\'apprentissage', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Analyser une erreur sans la sanctionner et en tirer la prochaine étape d\'enseignement.', duree: '2 min', priorite: 1, dispo: true, driveId: '1hypmysB7uR3rBKkITF0kyFZxNcRN5seL', secondes: 110 },
++  { code: 'A-06', theme: 'A. Comprendre comment on apprend', titre: 'Transférer : de la leçon à la vie réelle', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Concevoir une tâche de transfert qui vérifie que le savoir sert hors du cahier.', duree: '2 min', priorite: 2, dispo: true, driveId: '1d_0Vlpj_wSXqJLT4pDLt1k-AccqNQ2na', secondes: 108 },
++  { code: 'A-07', theme: 'A. Comprendre comment on apprend', titre: 'Motivation : ce qui pousse vraiment un élève à travailler', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Décoder les leviers (sentiment d\'efficacité, but, appartenance) et les erreurs de récompense.', duree: '2 min', priorite: 2, dispo: true, driveId: '1atXtVfBXog-yJckcrs0wNUNIb3XR7Ss7', secondes: 109 },
++  { code: 'A-08', theme: 'A. Comprendre comment on apprend', titre: 'Attention, engagement, retour, consolidation : les quatre piliers', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Structurer une séance autour des quatre piliers de l\'apprentissage.', duree: '2 min', priorite: 2, dispo: true, driveId: '1O0emeJyNTiXCu-4bUqEIcCl5y6h34a0r', secondes: 105 },
++  { code: 'B-01', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Formuler un objectif observable en une phrase', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Transformer « comprendre les fractions » en objectif vérifiable par une trace de l\'élève.', duree: '2 min', priorite: 1, dispo: true, driveId: '19m-pmcheNjHQ3ratzS79cEP5zM2Lv9bh', secondes: 114 },
++  { code: 'B-02', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Construire une situation-problème qui accroche', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Partir d\'une énigme concrète pour faire émerger le besoin du savoir nouveau.', duree: '2 min', priorite: 1, dispo: true, driveId: '1yT8MkeeArgz-PHkfjfPNZ6YoqZpBVZQf', secondes: 121 },
++  { code: 'B-03', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Questionner toute la classe, pas seulement trois mains', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Utiliser le temps d\'attente et le tirage au sort pour répartir la parole.', duree: '2 min', priorite: 1, dispo: true, driveId: '1wyLzPRIKFph3QUXbdAAAJp1VknO4-XMl', secondes: 96 },
++  { code: 'B-04', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Le modelage : montrer avant de demander', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Expliciter à voix haute le geste attendu, puis le refaire avec l\'élève.', duree: '2 min', priorite: 1, dispo: true, driveId: '1DKJl9LFTpyPwF79j6-jFahpqPRXxgMvm', secondes: 98 },
++  { code: 'B-05', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Je fais, nous faisons, tu fais : la pratique guidée', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Découper la séance en trois temps pour que la trace finale soit réussie par tous.', duree: '2 min', priorite: 1, dispo: true, driveId: '1MiYtu9Zj7BTkp-aUwZ8D58oC8Bb_F8w7', secondes: 108 },
++  { code: 'B-06', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Donner une consigne en trois étapes', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Formuler une consigne courte, vérifiée par reformulation, avant de lancer la tâche.', duree: '2 min', priorite: 1, dispo: true, driveId: '1HzzxTkunKO-nMG87nQHserjuXQoRwW8X', secondes: 99 },
++  { code: 'B-07', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Le tableau comme outil de pensée', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Organiser l\'espace du tableau pour que la trace reste lisible toute la séance.', duree: '2 min 30', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'B-08', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Binômes et petits groupes : quand c\'est utile', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Choisir la forme de travail selon la tâche, avec des rôles clairs.', duree: '2 min', priorite: 2, dispo: true, driveId: '1lLVIep1e5Psib7Ail5fby_hnIUakVMQc', secondes: 100 },
++  { code: 'B-09', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'Gérer l\'hétérogénéité : une tâche, plusieurs niveaux', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Concevoir la même activité avec trois degrés d\'aide ou de difficulté.', duree: '2 min', priorite: 1, dispo: true, driveId: '1MNO9F5YTeHcvJ0zClb7iBtvpPokdUY8A', secondes: 107 },
++  { code: 'B-10', theme: 'B. Gestes professionnels de l\'enseignant', titre: 'La synthèse des cinq dernières minutes', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Terminer chaque leçon par une trace collective pour ancrer l\'essentiel.', duree: '2 min', priorite: 1, dispo: true, driveId: '1B5OL86114dh3NcnHwO-dMw5ITJo0nneI', secondes: 93 },
++  { code: 'C-01', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'De la conscience phonologique au décodage', public: 'Enseignants', niveau: 'Maternel → CP',
++    objectif: 'Enchaîner jeux de sons, correspondances lettres-sons et premières syllabes.', duree: '2 min', priorite: 1, dispo: true, driveId: '16judrDSLqffWeHUrqfh-R3gaTzBsENEa', secondes: 104 },
++  { code: 'C-02', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'Enseigner les correspondances graphème-phonème', public: 'Enseignants', niveau: 'CP → CE1',
++    objectif: 'Donner une méthode progressive et explicite pour les sons complexes (ou, an, ch).', duree: '2 min', priorite: 1, dispo: true, driveId: '1GHYItUqo1l6cTxopvfhLhLav7p3_FC5Z', secondes: 108 },
++  { code: 'C-03', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'Lire par syllabes, puis par mots entiers', public: 'Enseignants', niveau: 'CP → CE1',
++    objectif: 'Passer de la combinatoire à la reconnaissance rapide des mots fréquents.', duree: '2 min', priorite: 1, dispo: true, driveId: '1sF9R9mRD2SsOPPOz_mZo6qDqHNlaqmDM', secondes: 102 },
++  { code: 'C-04', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'La fluidité : lire assez vite pour comprendre', public: 'Enseignants', niveau: 'CE1 → CM2',
++    objectif: 'Installer des lectures chronométrées bienveillantes et une progression par paliers.', duree: '2 min', priorite: 1, dispo: true, driveId: '1g4LKeZsgrTRLJID0-kyx-TkwbbVZUIah', secondes: 106 },
++  { code: 'C-05', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'Comprendre un texte : littéral, inférentiel, critique', public: 'Enseignants', niveau: 'CM1 → 3e',
++    objectif: 'Poser trois types de questions pour aller au-delà du texte lu à voix haute.', duree: '2 min', priorite: 1, dispo: true, driveId: '1yYZLff6tARFJ3a1CM3-4lQn3SkDkQPKL', secondes: 100 },
++  { code: 'C-06', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'Le vocabulaire s\'enseigne, il ne s\'apprend pas tout seul', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Choisir dix mots par texte et les faire manipuler dans des phrases.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'C-07', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'De la phrase au paragraphe en production d\'écrit', public: 'Enseignants', niveau: 'CE2 → CM2',
++    objectif: 'Bâtir un paragraphe cohérent avec des phrases de départ imposées.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'C-08', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'La dictée préparée : avant, pendant, après', public: 'Enseignants', niveau: 'CE2 → 3e',
++    objectif: 'Préparer les difficultés, dicter court, corriger par catégorie d\'erreur.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'C-09', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'Orthographe : enseigner les régularités plutôt que les pièges', public: 'Enseignants', niveau: 'CE2 → 3e',
++    objectif: 'Repérer les familles de mots et les règles à forte rentabilité.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'C-10', theme: 'C. Langage, lecture et écriture (didactique)', titre: 'Dire, réciter, écouter : l\'oral s\'apprend', public: 'Enseignants', niveau: 'Maternel → CM2',
++    objectif: 'Organiser des moments d\'oral structurés (récit, exposé, écoute active).', duree: '3 min', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-01', theme: 'D. Mathématiques (didactique)', titre: 'Compter, dénombrer, comprendre la base dix', public: 'Enseignants', niveau: 'Maternel → CP',
++    objectif: 'Manipuler des groupes de dix avant d\'écrire le nombre chiffré.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-02', theme: 'D. Mathématiques (didactique)', titre: 'Le calcul mental : dix minutes par jour', public: 'Enseignants', niveau: 'CP → CM2',
++    objectif: 'Installer des rituels courts et progressifs avec des procédures expliquées.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-03', theme: 'D. Mathématiques (didactique)', titre: 'Résoudre un problème en quatre étapes', public: 'Enseignants', niveau: 'CE1 → 3e',
++    objectif: 'Faire reformuler, modéliser, calculer puis vérifier — systématiquement.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-04', theme: 'D. Mathématiques (didactique)', titre: 'Les fractions : comprendre avant de calculer', public: 'Enseignants', niveau: 'CM1 → 5e',
++    objectif: 'Passer du partage concret à la droite graduée puis aux opérations.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-05', theme: 'D. Mathématiques (didactique)', titre: 'Géométrie : du dessin à la propriété', public: 'Enseignants', niveau: 'CE2 → 3e',
++    objectif: 'Utiliser des figures superposables pour passer de l\'observation à la démonstration.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-06', theme: 'D. Mathématiques (didactique)', titre: 'Mesurer vraiment : grandeurs et unités', public: 'Enseignants', niveau: 'CE2 → 6e',
++    objectif: 'Faire mesurer avec des instruments réels avant toute conversion.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-07', theme: 'D. Mathématiques (didactique)', titre: 'Lire un tableau, un graphique, un diagramme', public: 'Enseignants', niveau: 'CM2 → 3e',
++    objectif: 'Décoder une donnée statistique et éviter les erreurs d\'interprétation.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'D-08', theme: 'D. Mathématiques (didactique)', titre: 'Du nombre à la lettre : le calcul littéral', public: 'Enseignants', niveau: '5e → 3e',
++    objectif: 'Faire vivre le passage numérique-algébrique avec un programme de calcul.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-01', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Dyslexie : reconnaître et adapter', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Repérer les signes persistants et appliquer cinq aménagements simples.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-02', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Dysorthographie : accompagner sans compenser à sa place', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Réduire la double tâche et cibler les corrections prioritaires.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-03', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Dyscalculie : quand le nombre résiste', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Utiliser le matériel, le verbal et la calculatrice comme aides raisonnées.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-04', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Dysgraphie : quand écrire coûte trop cher', public: 'Enseignants', niveau: 'Primaire → 6e',
++    objectif: 'Alléger la copie et travailler le geste séparément du contenu.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-05', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Dyspraxie et organisation de la tâche', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Découper l\'activité en étapes visibles et limiter le matériel mobilisé.', duree: '3 min', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-06', theme: 'E. Difficultés et troubles des apprentissages', titre: 'TDAH : aménager la classe, pas seulement l\'élève', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Placer, segmenter, bouger : trois leviers d\'aménagement concrets.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-07', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Autisme : structurer le temps et l\'espace', public: 'Enseignants', niveau: 'Maternel → 6e',
++    objectif: 'Utiliser un emploi du temps visuel et des consignes prévisibles.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-08', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Déficience visuelle ou auditive : les adaptations de base', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Adapter supports, place dans la classe et communication sans matériel coûteux.', duree: '3 min', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-09', theme: 'E. Difficultés et troubles des apprentissages', titre: 'L\'élève qui évite la tâche', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Distinguer évitement, peur de l\'échec et opposition, et réagir différemment.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'E-10', theme: 'E. Difficultés et troubles des apprentissages', titre: 'Construire un plan d\'aide individualisé', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Rédiger un plan court, mesurable et partagé avec l\'élève et la famille.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-01', theme: 'F. Gestion de classe et climat scolaire', titre: 'Co-construire les règles de vie', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Élaborer cinq règles formulées positivement, affichées et appliquées.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-02', theme: 'F. Gestion de classe et climat scolaire', titre: 'La routine d\'entrée : gagner dix minutes par jour', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Installer un rituel d\'accueil qui met la classe au travail sans cris.', duree: '2 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-03', theme: 'F. Gestion de classe et climat scolaire', titre: 'Sanctionner sans humilier', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Distinguer sanction, punition et réparation, et garder la relation intacte.', duree: '3 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-04', theme: 'F. Gestion de classe et climat scolaire', titre: 'Encourager juste : le feedback descriptif', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Remplacer « c\'est bien » par une information précise sur ce qui marche.', duree: '2 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-05', theme: 'F. Gestion de classe et climat scolaire', titre: 'Gérer une perturbation sans arrêter la leçon', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Intervenir par le regard, la proximité, la relance, avant toute exclusion.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-06', theme: 'F. Gestion de classe et climat scolaire', titre: 'Coopération : faire classe comme une équipe', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Mettre en place tutorat et entraide avec des règles claires.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-07', theme: 'F. Gestion de classe et climat scolaire', titre: 'Prévenir le harcèlement entre élèves', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Repérer les signes, faire parler sans mettre en cause, agir en équipe.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'F-08', theme: 'F. Gestion de classe et climat scolaire', titre: 'Travailler avec les parents', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Préparer un entretien court, factuel et orienté vers une action commune.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-01', theme: 'G. Évaluation et remédiation', titre: 'L\'évaluation diagnostique en début d\'année', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Identifier les acquis réels avant de commencer le programme.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-02', theme: 'G. Évaluation et remédiation', titre: 'Évaluer en cours de séance : tickets de sortie', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Recueillir en trois minutes l\'état de compréhension de la classe.', duree: '2 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-03', theme: 'G. Évaluation et remédiation', titre: 'Construire une grille de critères lisible', public: 'Enseignants', niveau: 'Primaire → Tle',
++    objectif: 'Rendre l\'attendu clair avant le travail, pas seulement au moment de la note.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-04', theme: 'G. Évaluation et remédiation', titre: 'Analyser les erreurs d\'une évaluation', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Classer les erreurs par nature et en déduire une remédiation ciblée.', duree: '3 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-05', theme: 'G. Évaluation et remédiation', titre: 'Organiser un groupe de besoin', public: 'Enseignants', niveau: 'Primaire → 3e',
++    objectif: 'Regrouper temporairement les élèves autour d\'un même obstacle, puis réintégrer.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-06', theme: 'G. Évaluation et remédiation', titre: 'Faire s\'auto-évaluer l\'élève', public: 'Enseignants', niveau: 'CE2 → Tle',
++    objectif: 'Utiliser les ceintures de compétences et le carnet de progrès.', duree: '3 min', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'G-07', theme: 'G. Évaluation et remédiation', titre: 'Faire verbaliser la stratégie : la métacognition en pratique', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Guider l\'élève à décrire comment il a appris, pas seulement ce qu\'il a appris.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'H-01', theme: 'H. Méthodes et courants pédagogiques', titre: 'Montessori en classe multigrade', public: 'Enseignants', niveau: 'Maternel → CE1',
++    objectif: 'Adapter le matériel et l\'autonomie à des effectifs élevés.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'H-02', theme: 'H. Méthodes et courants pédagogiques', titre: 'Freinet : texte libre et coopérative', public: 'Enseignants', niveau: 'CE1 → CM2',
++    objectif: 'Faire écrire pour un vrai destinataire et gérer la coopération de classe.', duree: '3 min 30', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'H-03', theme: 'H. Méthodes et courants pédagogiques', titre: 'La pédagogie de projet, pas un simple bricolage', public: 'Enseignants', niveau: 'CE2 → Tle',
++    objectif: 'Conduire un projet qui sert d\'appui aux apprentissages disciplinaires.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'H-04', theme: 'H. Méthodes et courants pédagogiques', titre: 'Apprendre par le jeu en maternelle', public: 'Enseignants', niveau: 'Maternel',
++    objectif: 'Choisir des jeux qui visent une compétence précise et non l\'occupation.', duree: '3 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'H-05', theme: 'H. Méthodes et courants pédagogiques', titre: 'Adapter son style d\'enseignement au contenu', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Ajuster directivité et découverte selon la matière et le niveau.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'H-06', theme: 'H. Méthodes et courants pédagogiques', titre: 'L\'enseignement explicite, étape par étape', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Dérouler la leçon modelée, guidée puis autonome avec vérification continue.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'I-01', theme: 'I. Numérique et ressources', titre: 'Utiliser une vidéo en classe : avant, pendant, après', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Préparer un visionnage actif courte durée plutôt qu\'une projection passive.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'I-02', theme: 'I. Numérique et ressources', titre: 'Le téléphone de l\'enseignant comme outil de classe', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Prendre en photo une production, la projeter et l\'exploiter collectivement.', duree: '2 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'I-03', theme: 'I. Numérique et ressources', titre: 'Préparer une fiche de préparation dans l\'application', public: 'Enseignants', niveau: 'Tous',
++    objectif: 'Produire une fiche complète en moins de dix minutes avec l\'assistant.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'I-04', theme: 'I. Numérique et ressources', titre: 'Lancer un quiz et exploiter les résultats', public: 'Enseignants', niveau: 'CM1 → Tle',
++    objectif: 'Utiliser les réponses pour ajuster la séance suivante.', duree: '3 min', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-01', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Reconnaître les lettres de l\'alphabet', public: 'Élèves', niveau: 'GS / CP',
++    objectif: 'Nommer et reconnaître les lettres en majuscules et en script.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-02', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Les voyelles a, i, o, u, e et leurs sons', public: 'Élèves', niveau: 'CP',
++    objectif: 'Entendre puis reconnaître le son et sa lettre dans des mots simples.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-03', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Lire mes premières syllabes', public: 'Élèves', niveau: 'CP',
++    objectif: 'Combiner consonne + voyelle pour lire des syllabes puis des mots.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-04', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Compter jusqu\'à 20', public: 'Élèves', niveau: 'GS / CP',
++    objectif: 'Dire, montrer et écrire les nombres jusqu\'à 20 sans réciter mécaniquement.', duree: '3 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-05', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Poser une addition avec retenue', public: 'Élèves', niveau: 'CE1',
++    objectif: 'Aligner les unités et les dizaines et comprendre la retenue.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-06', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'La soustraction avec emprunt', public: 'Élèves', niveau: 'CE2',
++    objectif: 'Transformer une dizaine en unités pour pouvoir soustraire.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-07', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Les tables de multiplication de 2 à 5', public: 'Élèves', niveau: 'CE2',
++    objectif: 'Mémoriser par familles et vérifier avec une addition répétée.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-08', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'La division posée : partager équitablement', public: 'Élèves', niveau: 'CM1',
++    objectif: 'Effectuer une division à un chiffre et interpréter le reste.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-09', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'La moitié, le tiers, le quart', public: 'Élèves', niveau: 'CM1',
++    objectif: 'Reconnaître les fractions simples sur des objets et des bandes.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-10', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Mesurer une longueur : m, cm, km', public: 'Élèves', niveau: 'CE2',
++    objectif: 'Choisir l\'unité adaptée et convertir avec un tableau.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-11', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Le présent des verbes en -er', public: 'Élèves', niveau: 'CE2',
++    objectif: 'Conjuguer sans erreur les terminaisons du présent.', duree: '3 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-12', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Le passé composé avec avoir', public: 'Élèves', niveau: 'CM1',
++    objectif: 'Former le participe passé et accorder avec le sujet quand il le faut.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-13', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Le groupe nominal : nom, déterminant, adjectif', public: 'Élèves', niveau: 'CM1',
++    objectif: 'Identifier les trois éléments et faire les accords de base.', duree: '3 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-14', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'La digestion des aliments', public: 'Élèves', niveau: 'CM2',
++    objectif: 'Suivre le trajet des aliments et nommer les organes essentiels.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'J-15', theme: 'J. Leçons pour les élèves — maternel et primaire', titre: 'Les pays et capitales d\'Afrique de l\'Ouest', public: 'Élèves', niveau: 'CM1 / CM2',
++    objectif: 'Situer les pays voisins du Bénin et leurs capitales sur une carte.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-01', theme: 'K. Leçons pour les élèves — collège', titre: 'Les nombres relatifs : addition et soustraction', public: 'Élèves', niveau: '5e',
++    objectif: 'Utiliser la droite graduée pour justifier les règles de signe.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-02', theme: 'K. Leçons pour les élèves — collège', titre: 'Proportionnalité et pourcentages du quotidien', public: 'Élèves', niveau: '6e / 5e',
++    objectif: 'Calculer une remise et un prix après augmentation par le coefficient.', duree: '4 min', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-03', theme: 'K. Leçons pour les élèves — collège', titre: 'Développer et factoriser une expression', public: 'Élèves', niveau: '4e / 3e',
++    objectif: 'Reconnaître une factorisation simple et vérifier en développant.', duree: '4 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-04', theme: 'K. Leçons pour les élèves — collège', titre: 'Le théorème de Pythagore', public: 'Élèves', niveau: '4e',
++    objectif: 'Repérer le triangle rectangle, choisir l\'hypoténuse et calculer une longueur.', duree: '4 min 30', priorite: 1, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-05', theme: 'K. Leçons pour les élèves — collège', titre: 'Le théorème de Thalès', public: 'Élèves', niveau: '3e',
++    objectif: 'Identifier une configuration et poser correctement les rapports.', duree: '4 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-06', theme: 'K. Leçons pour les élèves — collège', titre: 'Narrateur et point de vue dans un récit', public: 'Élèves', niveau: '6e / 5e',
++    objectif: 'Distinguer qui raconte, qui voit et ce que cela change.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-07', theme: 'K. Leçons pour les élèves — collège', titre: 'Les figures de style essentielles', public: 'Élèves', niveau: '4e / 3e',
++    objectif: 'Reconnaître comparaison, métaphore, hyperbole et personnification dans un texte.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-08', theme: 'K. Leçons pour les élèves — collège', titre: 'La cellule, unité du vivant', public: 'Élèves', niveau: '6e',
++    objectif: 'Observer, décrire et situer la cellule dans l\'organisation du vivant.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'K-09', theme: 'K. Leçons pour les élèves — collège', titre: 'Mélanges et corps purs', public: 'Élèves', niveau: '5e / 4e',
++    objectif: 'Distinguer un mélange homogène d\'un corps pur par des tests simples.', duree: '4 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'L-01', theme: 'L. Leçons pour les élèves — lycée', titre: 'Lire une fonction sur sa courbe', public: 'Élèves', niveau: '2nde',
++    objectif: 'Extraire image, antécédent et variations d\'un graphique.', duree: '4 min 30', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'L-02', theme: 'L. Leçons pour les élèves — lycée', titre: 'Comprendre la dérivée et son signe', public: 'Élèves', niveau: '1re',
++    objectif: 'Relier nombre dérivé, pente et sens de variation.', duree: '5 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'L-03', theme: 'L. Leçons pour les élèves — lycée', titre: 'Suites arithmétiques et géométriques', public: 'Élèves', niveau: '1re / Tle',
++    objectif: 'Reconnaître une suite, calculer son terme général et sa somme.', duree: '5 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++  { code: 'L-04', theme: 'L. Leçons pour les élèves — lycée', titre: 'Le dosage acide-base', public: 'Élèves', niveau: 'Tle',
++    objectif: 'Exploiter l\'équivalence d\'un titrage pour trouver une concentration.', duree: '5 min', priorite: 3, dispo: false, driveId: null, secondes: 0 },
++  { code: 'L-05', theme: 'L. Leçons pour les élèves — lycée', titre: 'Construire un commentaire de texte littéraire', public: 'Élèves', niveau: '2nde / 1re',
++    objectif: 'Passer de l\'observation du texte au plan, sans paraphrase.', duree: '5 min', priorite: 2, dispo: false, driveId: null, secondes: 0 },
++];
++
++export const PEDAGO_THEMES = Array.from(new Set(PEDAGO_VIDEOS.map(v => v.theme)));
++
++/** Lien de lecture intégrée (iframe) d'une vidéo Drive. */
++export function drivePreviewUrl(id: string): string {
++  return `https://drive.google.com/file/d/${id}/preview`;
++}
++
++/** Vignette d'une vidéo Drive (nécessite le partage « toute personne disposant du lien »). */
++export function driveThumbUrl(id: string): string {
++  return `https://drive.google.com/thumbnail?id=${id}&sz=w480`;
++}
+diff --git a/src/utils/adminLocalAuth.ts b/src/utils/adminLocalAuth.ts
+new file mode 100644
+index 0000000..b9f9a39
+--- /dev/null
++++ b/src/utils/adminLocalAuth.ts
+@@ -0,0 +1,115 @@
++/**
++ * ACCÈS ADMINISTRATEUR PRINCIPAL — MODE LOCAL (hors serveur)
++ *
++ * L'administration principale est normalement ouverte par le service
++ * `/api/admin/session` (cookie signé côté serveur). Or l'application est aussi
++ * diffusée sous forme de paquet statique (ZIP déployé sur un hébergement
++ * statique, ou utilisée hors connexion) : dans ce cas le service n'existe pas
++ * et l'administrateur ne pouvait plus du tout entrer dans son espace, ni
++ * générer les codes de déverrouillage après paiement.
++ *
++ * Ce module fournit un mot de passe PROPRE À L'APPAREIL, enregistré salé et
++ * haché dans le stockage local. Il ne remplace pas la vérification serveur :
++ * il ne sert que de repli lorsque le service est injoignable, et il est
++ * explicitement annoncé comme « mode local » dans l'interface.
++ */
++
++export const LOCAL_ADMIN_KEY = 'msp_admin_local_password';
++
++export interface LocalAdminRecord {
++  salt: string;
++  hash: string;
++  createdAt: number;
++  /** Algorithme utilisé (pbkdf2 quand Web Crypto est disponible). */
++  algo: 'pbkdf2' | 'fallback';
++}
++
++function toHex(buffer: ArrayBuffer): string {
++  return Array.from(new Uint8Array(buffer))
++    .map((b) => b.toString(16).padStart(2, '0'))
++    .join('');
++}
++
++function randomSalt(): string {
++  const bytes = new Uint8Array(16);
++  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
++    crypto.getRandomValues(bytes);
++  } else {
++    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
++  }
++  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
++}
++
++/** Repli déterministe si Web Crypto n'est pas disponible (contexte non sécurisé). */
++function fallbackHash(salt: string, password: string): string {
++  const input = `${salt}::${password}`;
++  let h1 = 0x811c9dc5;
++  let h2 = 0x1000193;
++  for (let round = 0; round < 20000; round += 1) {
++    for (let i = 0; i < input.length; i += 1) {
++      const c = input.charCodeAt(i) + round;
++      h1 = (h1 ^ c) >>> 0;
++      h1 = Math.imul(h1, 16777619) >>> 0;
++      h2 = (h2 + Math.imul(c, 2654435761)) >>> 0;
++    }
++  }
++  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
++}
++
++async function hashPassword(salt: string, password: string): Promise<{ hash: string; algo: LocalAdminRecord['algo'] }> {
++  const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined;
++  if (subtle && typeof TextEncoder !== 'undefined') {
++    try {
++      const key = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
++      const bits = await subtle.deriveBits(
++        { name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 120000, hash: 'SHA-256' },
++        key,
++        256,
++      );
++      return { hash: toHex(bits), algo: 'pbkdf2' };
++    } catch {
++      /* repli ci-dessous */
++    }
++  }
++  return { hash: fallbackHash(salt, password), algo: 'fallback' };
++}
++
++export function readLocalAdminRecord(): LocalAdminRecord | null {
++  try {
++    const raw = localStorage.getItem(LOCAL_ADMIN_KEY);
++    if (!raw) return null;
++    const parsed = JSON.parse(raw) as LocalAdminRecord;
++    if (!parsed || typeof parsed.salt !== 'string' || typeof parsed.hash !== 'string') return null;
++    return parsed;
++  } catch {
++    return null;
++  }
++}
++
++export function hasLocalAdminPassword(): boolean {
++  return readLocalAdminRecord() !== null;
++}
++
++/** Définit (ou remplace) le mot de passe administrateur de cet appareil. */
++export async function setLocalAdminPassword(password: string): Promise<void> {
++  const salt = randomSalt();
++  const { hash, algo } = await hashPassword(salt, password);
++  const record: LocalAdminRecord = { salt, hash, algo, createdAt: Date.now() };
++  localStorage.setItem(LOCAL_ADMIN_KEY, JSON.stringify(record));
++}
++
++export async function verifyLocalAdminPassword(password: string): Promise<boolean> {
++  const record = readLocalAdminRecord();
++  if (!record) return false;
++  const { hash } = await hashPassword(record.salt, password);
++  return hash === record.hash;
++}
++
++/** Retire le mot de passe local (réinitialisation de l'appareil). */
++export function clearLocalAdminPassword(): void {
++  try {
++    localStorage.removeItem(LOCAL_ADMIN_KEY);
++  } catch {
++    /* stockage indisponible */
++  }
++}
+diff --git a/src/utils/trial.ts b/src/utils/trial.ts
+index 7e03924..a98f71a 100644
+--- a/src/utils/trial.ts
++++ b/src/utils/trial.ts
+@@ -37,8 +37,8 @@ export const TRIAL_KEY = 'msp_trial';
+ /** Marqueur indépendant : « un essai a déjà été consommé sur cet appareil ». */
+ export const TRIAL_USED_KEY = 'msp_trial_used';
+ 
+-/** Durée de l'essai : 2 heures, en millisecondes. */
+-export const TRIAL_HOURS = 2;
++/** Durée de l'essai : 1 heure, en millisecondes. */
++export const TRIAL_HOURS = 1;
+ export const TRIAL_DURATION_MS = TRIAL_HOURS * 3_600_000;
+ 
+ export interface TrialState {
+diff --git a/vercel.json b/vercel.json
+index 10b4a99..d140104 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -6,28 +6,66 @@
+     {
+       "source": "/sw.js",
+       "headers": [
+-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
++        {
++          "key": "Cache-Control",
++          "value": "no-cache, no-store, must-revalidate"
++        }
+       ]
+     },
+     {
+       "source": "/manifest.json",
+       "headers": [
+-        { "key": "Cache-Control", "value": "no-cache" }
++        {
++          "key": "Cache-Control",
++          "value": "no-cache"
++        }
+       ]
+     },
+     {
+       "source": "/index.html",
+       "headers": [
+-        { "key": "Cache-Control", "value": "no-cache" }
++        {
++          "key": "Cache-Control",
++          "value": "no-cache"
++        }
+       ]
+     },
+     {
+       "source": "/assets/ort-wasm-simd-threaded.asyncify.wasm.gz",
+       "headers": [
+-        { "key": "Content-Type", "value": "application/wasm" },
+-        { "key": "Content-Encoding", "value": "gzip" },
+-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
++        {
++          "key": "Content-Type",
++          "value": "application/wasm"
++        },
++        {
++          "key": "Content-Encoding",
++          "value": "gzip"
++        },
++        {
++          "key": "Cache-Control",
++          "value": "public, max-age=31536000, immutable"
++        }
+       ]
+     }
+-  ]
++  ],
++  "functions": {
++    "api/ai/chat.js": {
++      "maxDuration": 120,
++      "memory": 1024
++    },
++    "api/ai/prep-fiches.js": {
++      "maxDuration": 120,
++      "memory": 1024
++    },
++    "api/ai/oral-resources.js": {
++      "maxDuration": 120,
++      "memory": 1024
++    },
++    "api/ai/session.js": {
++      "maxDuration": 60
++    },
++    "api/ai/providers.js": {
++      "maxDuration": 60
++    }
++  }
+ }
