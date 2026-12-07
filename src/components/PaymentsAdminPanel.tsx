@@ -19,7 +19,7 @@ import {
 import { copyText } from '../utils/clipboard';
 import {
   countNewRequests, fetchPaymentRequests, markRequestsSeen,
-  updatePaymentRequestStatus, type RemotePaymentRequest,
+  updatePaymentRequestStatus, type PaymentRegistryStatus, type RemotePaymentRequest,
 } from '../utils/paymentRequestSync';
 
 const KIND_LABEL: Record<string, string> = {
@@ -47,7 +47,8 @@ export default function PaymentsAdminPanel() {
 
   /* v95 : demandes reçues du serveur. */
   const [serverRequests, setServerRequests] = useState<RemotePaymentRequest[]>([]);
-  const [serverState, setServerState] = useState<'loading' | 'ok' | 'unavailable'>('loading');
+  const [serverState, setServerState] = useState<'loading' | PaymentRegistryStatus>('loading');
+  const [registryMessage, setRegistryMessage] = useState('');
   const [seenTick, setSeenTick] = useState(0);
   const mounted = useRef(true);
 
@@ -58,12 +59,9 @@ export default function PaymentsAdminPanel() {
   const refresh = useCallback(async () => {
     const result = await fetchPaymentRequests();
     if (!mounted.current) return;
-    if (!result) {
-      setServerState('unavailable');
-      return;
-    }
-    setServerState('ok');
-    setServerRequests(result.requests);
+    setServerState(result.status);
+    setRegistryMessage(result.message);
+    if (result.ok) setServerRequests(result.requests);
   }, []);
 
   useEffect(() => {
@@ -188,17 +186,40 @@ export default function PaymentsAdminPanel() {
           </div>
         </div>
 
-        {serverState === 'unavailable' && (
-          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-100/60 p-2 text-[11px] leading-relaxed text-amber-900">
-            Le registre en ligne est injoignable (hors connexion ou service non publié).
-            Seules les demandes de cet appareil sont affichées ; elles seront synchronisées plus tard.
-          </p>
+        {serverState !== 'ok' && serverState !== 'loading' && (
+          <div
+            data-testid="admin-registre-etat"
+            data-etat={serverState}
+            className={`mt-2 rounded-lg border p-2 text-[11px] leading-relaxed ${serverState === 'unauthorized'
+              ? 'border-blue-200 bg-blue-50 text-blue-900'
+              : 'border-amber-200 bg-amber-100/60 text-amber-900'}`}
+          >
+            <p className="font-bold">
+              {serverState === 'static' && 'Version sans fonctions serveur'}
+              {serverState === 'unauthorized' && 'Session serveur non ouverte'}
+              {serverState === 'not_configured' && 'Registre non configuré sur le serveur'}
+              {serverState === 'offline' && 'Hors connexion'}
+              {serverState === 'error' && 'Registre momentanément indisponible'}
+            </p>
+            <p className="mt-0.5">{registryMessage}</p>
+            <button
+              onClick={() => { setServerState('loading'); void refresh(); }}
+              data-testid="admin-registre-reessayer"
+              className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-white/70 px-2 py-1 text-[11px] font-semibold text-gray-700 ring-1 ring-black/5"
+            >
+              <RefreshCw className="w-3 h-3" /> Réessayer
+            </button>
+          </div>
         )}
 
         <div className="mt-3 space-y-2">
           {newCount === 0 && (
             <p className="text-sm text-gray-400">
-              {serverState === 'loading' ? 'Chargement des demandes…' : 'Aucune nouvelle demande pour le moment.'}
+              {serverState === 'loading'
+                ? 'Chargement des demandes…'
+                : serverState === 'ok'
+                  ? 'Aucune nouvelle demande pour le moment.'
+                  : 'Aucune demande reçue depuis cet appareil.'}
             </p>
           )}
           {newRequests
