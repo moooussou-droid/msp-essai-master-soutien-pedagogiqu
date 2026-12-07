@@ -21,6 +21,7 @@ import AdminCultivonsCourses from './AdminCultivonsCourses';
 import MoocModerationPanel from './MoocModerationPanel';
 import { clearAdminSession, getAdminSession, isPrincipalAdminSession, isTeamAdminSession, saveAdminSession } from '../utils/adminSession';
 import { hasLocalAdminPassword, setLocalAdminPassword, verifyLocalAdminPassword } from '../utils/adminLocalAuth';
+import { fetchNewRequestsCount } from '../utils/paymentRequestSync';
 import PaymentsAdminPanel from './PaymentsAdminPanel';
 import SuperAdminDataPanel from './SuperAdminDataPanel';
 import SchoolTransferPanel from './SchoolTransferPanel';
@@ -277,6 +278,8 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   const [localConfigured, setLocalConfigured] = useState<boolean>(() => hasLocalAdminPassword());
   const [confirmPassword, setConfirmPassword] = useState('');
   const [localNotice, setLocalNotice] = useState('');
+  /* v95 : nombre de demandes de déverrouillage non encore consultées. */
+  const [newPaymentRequests, setNewPaymentRequests] = useState(0);
   const [serverLicenses, setServerLicenses] = useState<LicenseRow[]>([]);
   const [licenseApiError, setLicenseApiError] = useState('');
   const [generatingLicenses, setGeneratingLicenses] = useState(false);
@@ -388,6 +391,24 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
       .finally(() => { if (live) setLoginBusy(false); });
     return () => { live = false; };
   }, [loginMode]);
+
+  /* v95 : pastille « Paiements » — les demandes arrivent du serveur. */
+  useEffect(() => {
+    if (loginMode !== 'owner' || !unlocked) return;
+    let live = true;
+    const refreshCount = () => {
+      void fetchNewRequestsCount().then((count) => { if (live) setNewPaymentRequests(count); });
+    };
+    refreshCount();
+    const timer = window.setInterval(refreshCount, 60_000);
+    const onFocus = () => refreshCount();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [loginMode, unlocked]);
 
   async function login() {
     const input = password;
@@ -1085,7 +1106,16 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
               governance: { icon: Settings, label: 'Gouvernance' },
               support: { icon: MessageCircle, label: 'Assistance' },
             };
-            return <TabButton key={t} active={tab === t} onClick={() => setTab(t)} icon={cfg[t].icon} label={cfg[t].label} />;
+            return (
+              <TabButton
+                key={t}
+                active={tab === t}
+                onClick={() => { setTab(t); if (t === 'paiements') setNewPaymentRequests(0); }}
+                icon={cfg[t].icon}
+                label={cfg[t].label}
+                badge={t === 'paiements' ? newPaymentRequests : 0}
+              />
+            );
           })}
         </div>
 
@@ -1593,11 +1623,16 @@ function Stat({ icon: Icon, value, label }: { icon: typeof Users; value: number;
   );
 }
 
-function TabButton({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Users; label: string }) {
+function TabButton({ active, onClick, icon: Icon, label, badge = 0 }: { active: boolean; onClick: () => void; icon: typeof Users; label: string; badge?: number }) {
   return (
-    <button onClick={onClick} className={`rounded-xl p-3 text-sm font-semibold flex flex-col items-center gap-1 ${active ? 'bg-emerald-600 text-white' : 'bg-white text-gray-600 border'}`}>
+    <button onClick={onClick} data-testid={`admin-onglet-${label.toLowerCase()}`} className={`relative rounded-xl p-3 text-sm font-semibold flex flex-col items-center gap-1 ${active ? 'bg-emerald-600 text-white' : 'bg-white text-gray-600 border'}`}>
       <Icon className="w-5 h-5" />
       {label}
+      {badge > 0 && (
+        <span className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-black leading-none text-white ring-2 ring-white">
+          {badge > 9 ? '9+' : badge}
+        </span>
+      )}
     </button>
   );
 }
