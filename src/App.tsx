@@ -132,6 +132,7 @@ import SectionGuide from './components/SectionGuide';
 import OfflineBanner from './components/OfflineBanner';
 import InstallPrompt from './components/InstallPrompt';
 import { ProgrammesScreen, VideosScreen, AnnoncesScreen, PublicitesScreen } from './components/Resources';
+import VideosPedagogiquesScreen from './components/VideosPedagogiquesScreen';
 import ModuleScreen from './components/ModuleScreen';
 import AnnualReportScreen from './components/AnnualReportScreen';
 import { APP_MODULES, MODULE_TONES, findModule } from './utils/appModules';
@@ -753,6 +754,14 @@ function HomeScreen() {
               <span className="text-gray-500 text-xs">Manuels et ouvrages, et films éducatifs (YouTube)</span>
             </span>
             <span className="text-gray-300 text-xl">›</span>
+          </Link>
+          <Link to="/videos-pedagogiques" className="mt-3 bg-gradient-to-r from-emerald-700 to-teal-700 rounded-xl shadow p-4 flex items-center gap-3">
+            <div className="bg-white/20 p-3 rounded-full"><PlayCircle className="w-7 h-7" /></div>
+            <span className="flex-1 min-w-0 text-white">
+              <span className="font-semibold block">Vidéos pédagogiques</span>
+              <span className="text-white/80 text-xs">Formation des enseignants et leçons pour les élèves</span>
+            </span>
+            <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-amber-950">8</span>
           </Link>
           <Link to="/videos" className="mt-3 bg-white rounded-xl shadow-sm p-4 flex items-center gap-3">
             <div className="bg-red-100 p-3 rounded-full"><PlayCircle className="w-7 h-7 text-red-600" /></div>
@@ -3828,6 +3837,7 @@ function AppContent({ onActivated, trialMode = false }: { onActivated?: () => vo
       <Route path="/class/:id/planification-annuelle" element={<ClassDocumentsScreen type="planification" />} />
       <Route path="/programmes" element={<ProgrammesScreen />} />
       <Route path="/videos" element={<VideosScreen />} />
+      <Route path="/videos-pedagogiques" element={<VideosPedagogiquesScreen />} />
       <Route path="/annonces" element={<AnnoncesScreen />} />
       <Route path="/publicites" element={<PublicitesScreen />} />
       <Route path="/boite-outils" element={<TeacherToolkitScreen />} />
