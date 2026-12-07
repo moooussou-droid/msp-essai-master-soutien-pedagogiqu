@@ -1,20 +1,4 @@
 MASTER SOUTIEN PÉDAGOGIQUE — DOSSIER PRÊT À PUBLIER
-Version : v81 (licence vérifiée + invite d'installation rétablie)
-
-NOUVEAUTÉS DE CETTE VERSION
-- Codes d'accès : la clé publique de vérification des codes MSP1 est intégrée au
-  build ; le message « La vérification des nouveaux codes n'est pas configurée
-  dans cette version » ne peut plus apparaître.
-- Un bouton « Mettre à jour l'application » s'affiche sous un message invitant à
-  mettre l'application à jour (recherche de version, vidage du cache, rechargement ;
-  les classes, notes et abonnements sont conservés).
-- Le bandeau de mise à jour vérifie les nouveautés toutes les 15 minutes et au
-  retour sur l'onglet.
-- L'invite « Installer » réapparaît pour les nouveaux visiteurs, avec une aide
-  manuelle quand le navigateur ne propose pas l'installation automatique.
-- Interface : champ photo et champ date de naissance francisés (JJ/MM/AAAA).
-- Essai gratuit ramené à 1 heure.
-
 
 Ce dossier contient une application déjà construite. Gardez index.html et le dossier assets/ à la racine du site publié.
 
