@@ -187,7 +187,7 @@ const REGISTRY_MESSAGES: Record<Exclude<PaymentRegistryStatus, 'ok'>, string> = 
   unauthorized:
     'Connectez-vous avec le mot de passe principal pour ouvrir la session serveur : c’est elle qui autorise la lecture du registre des demandes.',
   not_configured:
-    'Le registre en ligne n’est pas configuré sur le serveur (clé Supabase absente). Ajoutez SUPABASE_URL et SUPABASE_SECRET_KEY dans les variables d’environnement du projet.',
+    'Le registre en ligne n’est pas configuré sur le serveur (clé Supabase absente). Ajoutez la configuration Supabase (adresse du projet + clé secrète) dans les variables d’environnement du projet.',
   offline:
     'Vous êtes hors connexion : les nouvelles demandes ne peuvent pas être récupérées. Elles seront disponibles dès le retour du réseau.',
   error:
