@@ -19,6 +19,8 @@
 /** v61 : la personnalisation du filigrane des fiches de préparation est payante (3 F / page). */
 /** v61 : le téléchargement PDF d'un bulletin est payant (15 F par bulletin). */
 /** v62 : une formation MOOC peut être payante (ou partiellement payante). */
+import { submitPaymentRequest } from './paymentRequestSync';
+
 export type PaidContentKind = 'cours' | 'livre' | 'image' | 'signature' | 'fiche' | 'bulletin' | 'formation';
 
 /** Coordonnées du Super Administrateur, paramétrables depuis la gouvernance. */
@@ -204,16 +206,33 @@ export function loadPaymentRequests(): PaymentRequest[] {
 }
 
 /** Enregistre (ou rafraîchit) la demande d'accès d'un utilisateur. */
-export function recordPaymentRequest(contentId: string, kind: PaidContentKind, title: string, price: string): PaymentRequest {
+export function recordPaymentRequest(
+  contentId: string,
+  kind: PaidContentKind,
+  title: string,
+  price: string,
+  options: { userName?: string } = {},
+): PaymentRequest {
   const all = loadPaymentRequests().filter((r) => r.contentId !== contentId);
+  const deviceId = getDeviceId();
   const req: PaymentRequest = {
     contentId, kind, title, price,
-    deviceId: getDeviceId(),
+    deviceId,
     requestedAt: Date.now(),
     status: 'en_attente',
   };
   const next = [req, ...all].slice(0, 200);
   try { localStorage.setItem(PAYMENT_REQUESTS_KEY, JSON.stringify(next)); } catch { /* quota */ }
+  /*
+   * v95 : la demande part aussi vers le serveur. Sans cela elle restait dans
+   * le stockage de l'appareil de l'utilisateur et l'administrateur ne la
+   * voyait jamais. L'envoi est silencieux : s'il échoue, la demande est mise
+   * en file locale et repartira plus tard (voir paymentRequestSync).
+   */
+  void submitPaymentRequest({
+    contentId, kind, title, price, deviceId,
+    userName: options.userName || '',
+  });
   return req;
 }
 

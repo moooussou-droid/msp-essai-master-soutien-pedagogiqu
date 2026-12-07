@@ -132,7 +132,7 @@ function verifyAdminSession(token) {
     && payload.exp - payload.iat <= ADMIN_SESSION_TTL_SECONDS;
 }
 
-function requireAdminSession(req) {
+export function requireAdminSession(req) {
   if (!verifyAdminSession(parseCookie(req, ADMIN_COOKIE))) {
     throw httpError(401, 'ADMIN_AUTH_REQUIRED', 'Connectez-vous à l’administration principale puis réessayez.');
   }

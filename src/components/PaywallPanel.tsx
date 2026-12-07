@@ -14,6 +14,7 @@ import {
   paymentMessage, recordPaymentRequest, redeemUnlockCode, whatsappLink,
 } from '../utils/coursePayment';
 import { copyText } from '../utils/clipboard';
+import { waitForServerDelivery } from '../utils/paymentRequestSync';
 
 export default function PaywallPanel({
   contentId,
@@ -32,11 +33,23 @@ export default function PaywallPanel({
   const deviceId = getDeviceId();
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  const [asked, setAsked] = useState(false);
+  /** v95 : état réel de l'envoi de la demande (le message ne doit pas mentir). */
+  const [sendState, setSendState] = useState<'idle' | 'sending' | 'sent' | 'local'>('idle');
+  const [payerName, setPayerName] = useState<string>(() => {
+    try { return localStorage.getItem('msp_payer_name') || ''; } catch { return ''; }
+  });
 
-  function askAccess() {
-    recordPaymentRequest(contentId, kind, title, price);
-    setAsked(true);
+  async function askAccess() {
+    if (sendState === 'sending') return;
+    setSendState('sending');
+    const name = payerName.trim();
+    try {
+      if (name) localStorage.setItem('msp_payer_name', name);
+    } catch { /* quota */ }
+    // Un seul envoi : la demande locale et la demande serveur portent le nom.
+    recordPaymentRequest(contentId, kind, title, price, { userName: name });
+    const sent = await waitForServerDelivery(contentId, deviceId);
+    setSendState(sent ? 'sent' : 'local');
   }
 
   function submit() {
@@ -111,26 +124,46 @@ export default function PaywallPanel({
         {contact.instructions && (
           <p className="text-xs text-gray-500 mt-2 leading-relaxed">{contact.instructions}</p>
         )}
+        <label className="mt-3 block text-xs font-semibold text-gray-600 dark:text-gray-300">
+          Votre nom (facultatif, pour identifier votre paiement)
+        </label>
+        <input
+          value={payerName}
+          onChange={(e) => setPayerName(e.target.value)}
+          placeholder="Ex. : M. AGOSSOU"
+          data-testid="paywall-nom"
+          className="mt-1 w-full p-2.5 border border-gray-300 dark:border-slate-600 dark:bg-slate-700 dark:text-gray-100 rounded-xl text-sm"
+        />
         <div className="grid grid-cols-2 gap-2 mt-3">
           <a
             href={whatsappLink(contact, title, price, kind)}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={askAccess}
+            onClick={() => { void askAccess(); }}
             className="bg-emerald-600 text-white py-2.5 rounded-xl font-semibold text-sm text-center flex items-center justify-center gap-1.5"
           >
             <MessageCircle className="w-4 h-4" /> WhatsApp
           </a>
           <button
-            onClick={askAccess}
-            className="bg-amber-500 text-white py-2.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5"
+            onClick={() => { void askAccess(); }}
+            disabled={sendState === 'sending'}
+            data-testid="paywall-deja-paye"
+            className="bg-amber-500 text-white py-2.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
-            <CheckCircle2 className="w-4 h-4" /> J’ai payé
+            <CheckCircle2 className="w-4 h-4" /> {sendState === 'sending' ? 'Envoi…' : 'J’ai déjà payé'}
           </button>
         </div>
-        {asked && (
-          <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-2">
-            ✅ Votre demande est enregistrée. Le Super Administrateur la voit dans son tableau de bord.
+        {sendState === 'sent' && (
+          <p data-testid="paywall-demande-envoyee" className="text-xs text-emerald-700 dark:text-emerald-400 mt-2 leading-relaxed">
+            ✅ Demande envoyée au Super Administrateur. Elle apparaît dans ses <strong>notifications de demande</strong> ;
+            il vous transmettra le code de déverrouillage.
+          </p>
+        )}
+        {sendState === 'local' && (
+          <p data-testid="paywall-demande-locale" className="text-xs text-amber-800 dark:text-amber-300 mt-2 leading-relaxed">
+            ⚠️ La demande est enregistrée sur cet appareil mais <strong>n’a pas pu être transmise</strong>
+            (hors connexion ou service indisponible). Elle repartira automatiquement&nbsp;; en attendant,
+            envoyez-la par WhatsApp pour être sûr que le Super Administrateur la reçoive.
           </p>
         )}
       </div>
