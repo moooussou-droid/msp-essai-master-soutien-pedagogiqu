@@ -4,7 +4,7 @@
  */
 
 import { useState } from 'react';
-import { CheckCircle2, Copy, Lock, Unlock, Wallet } from 'lucide-react';
+import { CheckCircle2, Copy, Lock, MessageCircle, Unlock, Wallet } from 'lucide-react';
 import {
   PaymentContact, getPaymentContact, loadPaymentRequests, loadUnlocks,
   markRequestPaid, grantUnlock, revokeUnlock, savePaymentContact, unlockCodeFor,
@@ -29,6 +29,21 @@ export default function PaymentsAdminPanel() {
 
   function copy(text: string) {
     void copyText(text);
+  }
+
+  /** Ouvre WhatsApp (sélecteur de contact) avec le code et le mode d'emploi. */
+  function sendByWhatsApp(code: string, title: string, deviceId: string, price: string) {
+    const message = [
+      `Bonjour, votre paiement pour « ${title} »${price ? ` (${price} FCFA)` : ''} est bien reçu.`,
+      '',
+      `Voici votre code de déverrouillage : ${code}`,
+      '',
+      `Identifiant de votre appareil : ${deviceId}`,
+      'Dans l’application, ouvrez le contenu concerné, puis saisissez ce code dans la fenêtre de déverrouillage pour télécharger le document complet.',
+      '',
+      'Master Soutien Pédagogique',
+    ].join('\n');
+    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
   }
 
   return (
@@ -57,9 +72,14 @@ export default function PaymentsAdminPanel() {
       {/* Demandes */}
       <section className="bg-white rounded-2xl shadow-sm p-4">
         <h3 className="font-bold text-gray-800 mb-1">Demandes d’accès ({requests.length})</h3>
-        <p className="text-xs text-gray-500 mb-3">
-          Après encaissement, communiquez le code à l’utilisateur ou déverrouillez directement.
+        <p className="text-xs text-gray-500 mb-2">
+          Après encaissement : générez le code, envoyez-le par WhatsApp, ou déverrouillez directement.
         </p>
+        <ol className="mb-3 grid gap-1 rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] leading-relaxed text-amber-900">
+          <li><span className="font-bold">1.</span> Vérifiez le paiement (Mobile Money / espèces).</li>
+          <li><span className="font-bold">2.</span> Le code ci-dessous correspond à ce contenu et à l’identifiant de l’utilisateur.</li>
+          <li><span className="font-bold">3.</span> « Envoyer par WhatsApp » transmet le code ; l’utilisateur le saisit pour télécharger.</li>
+        </ol>
         {requests.length === 0 && <p className="text-sm text-gray-400">Aucune demande pour le moment.</p>}
         <div className="space-y-2">
           {requests.map((r) => {
@@ -80,9 +100,16 @@ export default function PaymentsAdminPanel() {
                 </div>
                 <div className="mt-2 flex items-center gap-2 bg-gray-50 rounded-lg p-2">
                   <span className="text-xs text-gray-500">Code :</span>
-                  <code className="font-mono font-bold text-gray-900">{code}</code>
+                  <code data-testid={`admin-code-${r.contentId}`} className="font-mono font-bold text-gray-900">{code}</code>
                   <button onClick={() => copy(code)} className="p-1 text-gray-500" aria-label="Copier le code"><Copy className="w-4 h-4" /></button>
                 </div>
+                <button
+                  onClick={() => sendByWhatsApp(code, r.title, r.deviceId, r.price)}
+                  data-testid={`admin-whatsapp-${r.contentId}`}
+                  className="mt-2 w-full bg-[#25D366] text-white py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" /> Envoyer le code par WhatsApp
+                </button>
                 <div className="grid grid-cols-2 gap-2 mt-2">
                   <button
                     onClick={() => { markRequestPaid(r.contentId); grantUnlock(r.contentId, r.kind, r.title, 'admin'); setUnlocks(loadUnlocks()); setRequests(loadPaymentRequests()); }}
@@ -113,10 +140,18 @@ export default function PaymentsAdminPanel() {
         <input value={manualContent} onChange={(e) => setManualContent(e.target.value)} placeholder="Identifiant du cours / livre" className="w-full p-3 border rounded-lg mb-2" />
         <input value={manualDevice} onChange={(e) => setManualDevice(e.target.value.toUpperCase())} placeholder="Identifiant de l’utilisateur (MSP-XXXXX-XXXXX)" className="w-full p-3 border rounded-lg mb-2 font-mono" />
         {manualContent && manualDevice && (
-          <div className="flex items-center gap-2 bg-emerald-50 rounded-lg p-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-            <code className="font-mono font-bold text-emerald-900 text-lg">{unlockCodeFor(manualContent.trim(), manualDevice.trim())}</code>
-            <button onClick={() => copy(unlockCodeFor(manualContent.trim(), manualDevice.trim()))} className="p-1 text-emerald-700" aria-label="Copier"><Copy className="w-4 h-4" /></button>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 bg-emerald-50 rounded-lg p-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+              <code data-testid="admin-code-manuel" className="font-mono font-bold text-emerald-900 text-lg">{unlockCodeFor(manualContent.trim(), manualDevice.trim())}</code>
+              <button onClick={() => copy(unlockCodeFor(manualContent.trim(), manualDevice.trim()))} className="p-1 text-emerald-700" aria-label="Copier"><Copy className="w-4 h-4" /></button>
+            </div>
+            <button
+              onClick={() => sendByWhatsApp(unlockCodeFor(manualContent.trim(), manualDevice.trim()), manualContent.trim(), manualDevice.trim(), '')}
+              className="w-full bg-[#25D366] text-white py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5"
+            >
+              <MessageCircle className="w-4 h-4" /> Envoyer ce code par WhatsApp
+            </button>
           </div>
         )}
       </section>
