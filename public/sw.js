@@ -4,7 +4,7 @@
 //   → À chaque redéploiement, les utilisateurs reçoivent la NOUVELLE version
 //     (et non plus l'ancienne indéfiniment, comme avec un cache-first).
 // - Ressources statiques (icônes, manifest) : cache d'abord, réseau en secours.
-const CACHE_NAME = 'master-soutien-v87-capsules-1a';
+const CACHE_NAME = 'master-soutien-v88-capsules-3c';
 
 const ASSETS = [
   './',
