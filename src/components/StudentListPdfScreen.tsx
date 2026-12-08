@@ -8,10 +8,7 @@ import {
 } from '../utils/database';
 import { downloadExcel } from '../utils/excelGenerator';
 import { generateStudentListExcel } from '../utils/studentListExport';
-import {
-  draftsToStudents, extractStudentListFromPdf, EMPTY_PDF_HEADER,
-  type PdfDocumentHeader, type StudentListDraft, type StudentPdfExtraction,
-} from '../utils/studentListPdf';
+import { draftsToStudents, extractStudentListFromPdf, type StudentListDraft, type StudentPdfExtraction } from '../utils/studentListPdf';
 import SchoolLockBanner from './SchoolLockBanner';
 
 const LEVELS = ['Maternelle 1', 'Maternelle 2', 'CI', 'CP', 'CE1', 'CE2', 'CM1', 'CM2', '6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Tle'];
@@ -47,8 +44,6 @@ export default function StudentListPdfScreen() {
   const [pdfName, setPdfName] = useState('');
   const [students, setStudents] = useState<StudentListDraft[]>([]);
   const [extraction, setExtraction] = useState<StudentPdfExtraction | null>(null);
-  const [header, setHeader] = useState<PdfDocumentHeader>(EMPTY_PDF_HEADER);
-  const [useHeader, setUseHeader] = useState(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [notice, setNotice] = useState('');
@@ -101,7 +96,7 @@ export default function StudentListPdfScreen() {
           updatedAt: Date.now(),
         };
     const selectedSubjects = base.subjects?.length ? base.subjects : subjects;
-    const built = {
+    return {
       ...base,
       id: base.id || `pdf-export-${generateId()}`,
       school: base.school || 'École',
@@ -117,16 +112,7 @@ export default function StudentListPdfScreen() {
       createdAt: base.createdAt || Date.now(),
       updatedAt: Date.now(),
     } as ClassData;
-    // L'en-tête lu dans le PDF prime sur les valeurs par défaut de la classe :
-    // c'est lui qui identifie le document d'origine (école, classe, année, période).
-    if (useHeader) {
-      if (header.school.trim()) built.school = header.school.trim();
-      if (header.className.trim()) built.name = header.className.trim();
-      if (header.schoolYear.trim()) built.schoolYear = header.schoolYear.trim();
-      if (header.sequence.trim()) built.sequence = header.sequence.trim();
-    }
-    return built;
-  }, [mode, selectedClass, className, level, school, schoolYear, serie, subjects, students, activeLevel, activeType, activeSerie, useHeader, header]);
+  }, [mode, selectedClass, className, level, school, schoolYear, serie, subjects, students, activeLevel, activeType, activeSerie]);
 
   async function handlePdf(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -134,8 +120,6 @@ export default function StudentListPdfScreen() {
     if (!file) return;
     setStudents([]);
     setExtraction(null);
-    setHeader(EMPTY_PDF_HEADER);
-    setUseHeader(true);
     setNotice('');
     setPdfName(file.name);
     setBusy(true);
@@ -144,15 +128,8 @@ export default function StudentListPdfScreen() {
       const result = await extractStudentListFromPdf(file, setProgress);
       setExtraction(result);
       setStudents(result.students);
-      setHeader(result.header);
-      // En création libre, on reprend directement l'en-tête lu dans le PDF.
-      if (result.header.school) setSchool(result.header.school);
-      if (result.header.className) setClassName(result.header.className);
-      if (result.header.schoolYear) setSchoolYear(result.header.schoolYear);
-      const headerFields = [result.header.school, result.header.className, result.header.schoolYear, result.header.sequence]
-        .filter(Boolean).length;
       setNotice(result.students.length
-        ? `${result.students.length} élève(s) détecté(s)${headerFields ? ` et en-tête reconnu (${headerFields} champ(s))` : ''}. Vérifiez les noms, les matricules et l’en-tête avant l’export.`
+        ? `${result.students.length} élève(s) détecté(s). Vérifiez les noms et matricules avant l’export.`
         : 'Aucun nom extrait automatiquement. Ajoutez ou saisissez les lignes dans le tableau ci-dessous.');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Impossible de lire ce PDF.');
@@ -184,7 +161,7 @@ export default function StudentListPdfScreen() {
     setNotice('Génération du classeur avec les matières de l’application…');
     try {
       const data = { ...exportClass, students: draftsToStudents(cleanStudents) };
-      const { blob, filename } = await generateStudentListExcel(data, useHeader ? header : null);
+      const { blob, filename } = await generateStudentListExcel(data);
       const result = await downloadExcel(blob, filename);
       if (result === 'cancelled') setNotice('Téléchargement/partage annulé. Le tableau reste disponible pour correction.');
       else setNotice(`Classeur Excel créé (${cleanStudents.length} élèves, ${data.subjects.length} matières/domaines).`);
@@ -273,62 +250,6 @@ export default function StudentListPdfScreen() {
           {extraction && <div className="flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700"><CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />{extraction.pages} page(s) — méthode : {extraction.source} — {extraction.students.length} élève(s) détecté(s)</div>}
           {extraction?.warnings.map((warning, index) => <p key={index} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><AlertTriangle className="mr-1 inline h-4 w-4" />{warning}</p>)}
         </section>
-
-        {extraction && (header.school || header.className || header.schoolYear || header.sequence
-          || header.teacher || header.direction || header.effectif || header.rawLines.length > 0) && (
-          <section data-testid="pdf-entete" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="font-bold text-slate-900">2 bis. En-tête lu en haut du PDF</h2>
-                <p className="text-xs text-slate-500">École, classe, année, période, enseignant : corrigez si besoin, ces informations partent dans le classeur Excel.</p>
-              </div>
-              <label className="inline-flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 ring-1 ring-emerald-200">
-                <input data-testid="pdf-entete-actif" type="checkbox" checked={useHeader} onChange={event => setUseHeader(event.target.checked)} className="h-4 w-4" />
-                Utiliser cet en-tête
-              </label>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="text-sm font-medium text-slate-700">École
-                <input data-testid="pdf-entete-ecole" value={header.school} disabled={!useHeader}
-                  onChange={event => setHeader(current => ({ ...current, school: event.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-100" placeholder="Nom de l’établissement lu dans le PDF" />
-              </label>
-              <label className="text-sm font-medium text-slate-700">Classe
-                <input data-testid="pdf-entete-classe" value={header.className} disabled={!useHeader}
-                  onChange={event => setHeader(current => ({ ...current, className: event.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-100" placeholder="Ex. : CM2 A" />
-              </label>
-              <label className="text-sm font-medium text-slate-700">Année scolaire
-                <input data-testid="pdf-entete-annee" value={header.schoolYear} disabled={!useHeader}
-                  onChange={event => setHeader(current => ({ ...current, schoolYear: event.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-100" placeholder="2026-2027" />
-              </label>
-              <label className="text-sm font-medium text-slate-700">Période / séquence
-                <input data-testid="pdf-entete-sequence" value={header.sequence} disabled={!useHeader}
-                  onChange={event => setHeader(current => ({ ...current, sequence: event.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-100" placeholder="1er Trimestre" />
-              </label>
-              <label className="text-sm font-medium text-slate-700">Enseignant(e)
-                <input data-testid="pdf-entete-enseignant" value={header.teacher} disabled={!useHeader}
-                  onChange={event => setHeader(current => ({ ...current, teacher: event.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-100" placeholder="Nom relevé dans le PDF" />
-              </label>
-              <label className="text-sm font-medium text-slate-700">Effectif annoncé
-                <input data-testid="pdf-entete-effectif" value={header.effectif} disabled={!useHeader}
-                  onChange={event => setHeader(current => ({ ...current, effectif: event.target.value }))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-100" placeholder="Ex. : 32" />
-              </label>
-            </div>
-            {header.direction && <p className="text-xs text-slate-500">Direction : <span className="font-semibold text-slate-700">{header.direction}</span></p>}
-            {header.rawLines.length > 0 && (
-              <details className="rounded-xl bg-slate-50 p-3">
-                <summary className="cursor-pointer text-xs font-semibold text-slate-600">Voir les {header.rawLines.length} ligne(s) lues au-dessus du tableau</summary>
-                <ul className="mt-2 space-y-0.5 text-xs text-slate-500">{header.rawLines.map((line, index) => <li key={index} className="truncate" title={line}>{line}</li>)}</ul>
-              </details>
-            )}
-            <p className="text-xs text-emerald-800">Le classeur reçoit une feuille « En-tête » et répète ces lignes à l’impression ; les feuilles de notes gardent leur structure officielle, donc restent importables sur EducMaster.</p>
-          </section>
-        )}
 
         {notice && <div role="status" className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">{notice}</div>}
 

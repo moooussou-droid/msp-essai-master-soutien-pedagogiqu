@@ -1,6 +1,5 @@
 import ExcelJS from 'exceljs';
-import { applyDocumentHeader, generateEducMasterExcel } from './excelGenerator';
-import type { PdfDocumentHeader } from './studentListPdf';
+import { generateEducMasterExcel } from './excelGenerator';
 import { ClassData, sortStudents } from './database';
 
 const HEADER_STYLE: Partial<ExcelJS.Style> = {
@@ -23,11 +22,8 @@ function safeName(value: string): string {
  * Primaire/secondaire reprennent le générateur des feuilles de notes existant.
  * Au préscolaire, la grille utilise les domaines configurés et l’échelle TS/S/PS.
  */
-export async function generateStudentListExcel(
-  classData: ClassData,
-  header?: Partial<PdfDocumentHeader> | null,
-): Promise<{ blob: Blob; filename: string }> {
-  if (classData.educationType !== 'prescolaire') return generateEducMasterExcel(classData, header);
+export async function generateStudentListExcel(classData: ClassData): Promise<{ blob: Blob; filename: string }> {
+  if (classData.educationType !== 'prescolaire') return generateEducMasterExcel(classData);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Master Soutien Pédagogique';
@@ -87,7 +83,6 @@ export async function generateStudentListExcel(
 
   [6, 16, 20, 24, 10].forEach((width, index) => { worksheet.getColumn(index + 1).width = width; });
   for (let column = firstDomainColumn; column <= totalColumns; column++) worksheet.getColumn(column).width = 8;
-  applyDocumentHeader(workbook, classData, header);
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const filename = `liste-eleves-maternelle-${safeName(classData.school)}-${safeName(classData.name)}-${new Date().getFullYear()}.xlsx`;
