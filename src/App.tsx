@@ -1,4 +1,4 @@
-import { useState, useEffect, Fragment } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import { HashRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation, Link } from 'react-router-dom';
 import { useSmartBack, pushNavEntry } from './utils/useSmartBack';
 import {
@@ -16,6 +16,7 @@ import {
   MoonStar,
   Calculator,
   CalendarDays,
+  Camera,
   ChevronLeft,
   ClipboardList,
   Cloud,
@@ -131,6 +132,7 @@ import SectionGuide from './components/SectionGuide';
 import OfflineBanner from './components/OfflineBanner';
 import InstallPrompt from './components/InstallPrompt';
 import { ProgrammesScreen, VideosScreen, AnnoncesScreen, PublicitesScreen } from './components/Resources';
+import VideosPedagogiquesScreen from './components/VideosPedagogiquesScreen';
 import ModuleScreen from './components/ModuleScreen';
 import AnnualReportScreen from './components/AnnualReportScreen';
 import { APP_MODULES, MODULE_TONES, findModule } from './utils/appModules';
@@ -753,6 +755,14 @@ function HomeScreen() {
             </span>
             <span className="text-gray-300 text-xl">›</span>
           </Link>
+          <Link to="/videos-pedagogiques" className="mt-3 bg-gradient-to-r from-emerald-700 to-teal-700 rounded-xl shadow p-4 flex items-center gap-3">
+            <div className="bg-white/20 p-3 rounded-full"><PlayCircle className="w-7 h-7" /></div>
+            <span className="flex-1 min-w-0 text-white">
+              <span className="font-semibold block">Vidéos pédagogiques</span>
+              <span className="text-white/80 text-xs">Formation des enseignants et leçons pour les élèves</span>
+            </span>
+            <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-amber-950">8</span>
+          </Link>
           <Link to="/videos" className="mt-3 bg-white rounded-xl shadow-sm p-4 flex items-center gap-3">
             <div className="bg-red-100 p-3 rounded-full"><PlayCircle className="w-7 h-7 text-red-600" /></div>
             <div className="flex-1">
@@ -1241,6 +1251,83 @@ function ClassFormScreen() {
 }
 
 // Student Management Screen
+
+/* v80 — Champ de date au format français (le navigateur affichait mm/dd/yyyy).
+   Saisie masquée JJ/MM/AAAA ; la valeur transmise reste au format ISO (AAAA-MM-JJ),
+   et le bouton calendrier ouvre le sélecteur natif si l'utilisateur le préfère. */
+function isoVersFr(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+
+function dateFrValide(jour: string, mois: string, annee: string): string | null {
+  const j = Number(jour), mo = Number(mois), a = Number(annee);
+  if (!j || !mo || !a || mo < 1 || mo > 12 || j < 1) return null;
+  if (a < 1900 || a > 2100) return null;
+  const d = new Date(Date.UTC(a, mo - 1, j));
+  if (d.getUTCFullYear() !== a || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== j) return null;
+  return `${annee}-${mois}-${jour}`;
+}
+
+function DateFrField({ value, onChange, className = '' }: { value: string; onChange: (iso: string) => void; className?: string }) {
+  const [texte, setTexte] = useState(() => isoVersFr(value));
+  const selecteur = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { setTexte(isoVersFr(value)); }, [value]);
+
+  function saisie(e: React.ChangeEvent<HTMLInputElement>) {
+    const chiffres = e.target.value.replace(/\D/g, '').slice(0, 8);
+    let affiche = chiffres;
+    if (chiffres.length > 4) affiche = `${chiffres.slice(0, 2)}/${chiffres.slice(2, 4)}/${chiffres.slice(4)}`;
+    else if (chiffres.length > 2) affiche = `${chiffres.slice(0, 2)}/${chiffres.slice(2)}`;
+    setTexte(affiche);
+    if (chiffres.length === 8) {
+      const iso = dateFrValide(chiffres.slice(0, 2), chiffres.slice(2, 4), chiffres.slice(4));
+      onChange(iso || '');
+      if (!iso) setTexte(affiche);
+    } else if (chiffres.length === 0) {
+      onChange('');
+    }
+  }
+
+  return (
+    <div className={`flex items-center gap-2 ${className}`}>
+      <input
+        type="text"
+        inputMode="numeric"
+        placeholder="JJ/MM/AAAA"
+        value={texte}
+        onChange={saisie}
+        className="w-full p-3 border border-gray-300 rounded-lg"
+        aria-label="Date de naissance au format jour/mois/année"
+      />
+      <button
+        type="button"
+        onClick={() => {
+          const el = selecteur.current;
+          if (!el) return;
+          if (typeof (el as any).showPicker === 'function') (el as any).showPicker();
+          else el.click();
+        }}
+        className="shrink-0 p-3 border border-gray-300 rounded-lg bg-white text-slate-600 hover:bg-slate-50"
+        aria-label="Ouvrir le calendrier"
+        title="Ouvrir le calendrier"
+      >
+        <CalendarDays className="w-5 h-5" aria-hidden="true" />
+      </button>
+      <input
+        ref={selecteur}
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
 function StudentsScreen() {
   const { id } = useParams();
   const goBack = useSmartBack();
@@ -1750,12 +1837,11 @@ function StudentsScreen() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Date de naissance (facultatif)</label>
-                  <input
-                    type="date"
+                  <DateFrField
                     value={newStudent.dateNaissance}
-                    onChange={(e) => setNewStudent({ ...newStudent, dateNaissance: e.target.value })}
-                    className="w-full p-3 border border-gray-300 rounded-lg"
+                    onChange={(iso) => setNewStudent({ ...newStudent, dateNaissance: iso })}
                   />
+                  <p className="mt-1 text-xs text-gray-500">Jour / Mois / Année — exemple : 14/03/2016</p>
                 </div>
               </div>
 
@@ -1768,12 +1854,20 @@ function StudentsScreen() {
                     <div className="w-16 h-16 rounded-full bg-gray-100 text-gray-400 flex items-center justify-center text-xs">Photo</div>
                   )}
                   <div className="flex-1 space-y-2">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleStudentPhoto(e.target.files?.[0])}
-                      className="w-full text-sm"
-                    />
+                    {/* Libellé français : le navigateur affichait « Choose File / No file chosen ». */}
+                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                      <Camera className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                      Choisir une photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleStudentPhoto(e.target.files?.[0])}
+                        className="sr-only"
+                      />
+                    </label>
+                    <p className="text-xs text-slate-500">
+                      {newStudent.photoUrl ? 'Photo prête à être enregistrée.' : 'Aucune photo sélectionnée (facultatif).'}
+                    </p>
                     {newStudent.photoUrl && (
                       <button
                         type="button"
@@ -3743,6 +3837,7 @@ function AppContent({ onActivated, trialMode = false }: { onActivated?: () => vo
       <Route path="/class/:id/planification-annuelle" element={<ClassDocumentsScreen type="planification" />} />
       <Route path="/programmes" element={<ProgrammesScreen />} />
       <Route path="/videos" element={<VideosScreen />} />
+      <Route path="/videos-pedagogiques" element={<VideosPedagogiquesScreen />} />
       <Route path="/annonces" element={<AnnoncesScreen />} />
       <Route path="/publicites" element={<PublicitesScreen />} />
       <Route path="/boite-outils" element={<TeacherToolkitScreen />} />

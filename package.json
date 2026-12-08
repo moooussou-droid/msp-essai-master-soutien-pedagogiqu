@@ -14,7 +14,8 @@
     "ai:access": "node scripts/manage-ai-access.mjs",
     "test:ai-gateway": "node --test tests/aiGateway.test.mjs",
     "test:prep-fiche-cloud": "node --test tests/prepFicheCloudSync.test.mjs",
-    "test:ai-generation-policy": "node --test tests/aiGenerationPolicy.test.mjs"
+    "test:ai-generation-policy": "node --test tests/aiGenerationPolicy.test.mjs",
+    "test:payments": "node --test tests/paymentRequests.test.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

@@ -37,8 +37,8 @@ export const TRIAL_KEY = 'msp_trial';
 /** Marqueur indépendant : « un essai a déjà été consommé sur cet appareil ». */
 export const TRIAL_USED_KEY = 'msp_trial_used';
 
-/** Durée de l'essai : 2 heures, en millisecondes. */
-export const TRIAL_HOURS = 2;
+/** Durée de l'essai : 1 heure, en millisecondes. */
+export const TRIAL_HOURS = 1;
 export const TRIAL_DURATION_MS = TRIAL_HOURS * 3_600_000;
 
 export interface TrialState {

@@ -20,6 +20,8 @@ import { CourseOffer, loadCourses, saveCourses } from '../utils/courseMarketplac
 import AdminCultivonsCourses from './AdminCultivonsCourses';
 import MoocModerationPanel from './MoocModerationPanel';
 import { clearAdminSession, getAdminSession, isPrincipalAdminSession, isTeamAdminSession, saveAdminSession } from '../utils/adminSession';
+import { hasLocalAdminPassword, setLocalAdminPassword, verifyLocalAdminPassword } from '../utils/adminLocalAuth';
+import { fetchNewRequestsCount } from '../utils/paymentRequestSync';
 import PaymentsAdminPanel from './PaymentsAdminPanel';
 import SuperAdminDataPanel from './SuperAdminDataPanel';
 import SchoolTransferPanel from './SchoolTransferPanel';
@@ -258,7 +260,11 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
     const raw = getAdminSession();
     // Une ancienne marque locale ne vaut pas une session principale sécurisée.
     // L’accès principal est rétabli uniquement après validation du cookie serveur.
-    if (loginMode === 'owner') return '';
+    if (loginMode === 'owner') {
+      // v94 : si le service serveur est absent (paquet statique, hors ligne),
+      // la session principale locale de cet appareil reste valable (TTL 8 h).
+      return isPrincipalAdminSession() && hasLocalAdminPassword() ? 'owner' : '';
+    }
     if (raw?.startsWith('member:') && isTeamAdminSession()) return raw.slice('member:'.length);
     return '';
   };
@@ -267,6 +273,13 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  /* v94 : accès de secours hors serveur (paquet statique / hors connexion). */
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [localConfigured, setLocalConfigured] = useState<boolean>(() => hasLocalAdminPassword());
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [localNotice, setLocalNotice] = useState('');
+  /* v95 : nombre de demandes de déverrouillage non encore consultées. */
+  const [newPaymentRequests, setNewPaymentRequests] = useState(0);
   const [serverLicenses, setServerLicenses] = useState<LicenseRow[]>([]);
   const [licenseApiError, setLicenseApiError] = useState('');
   const [generatingLicenses, setGeneratingLicenses] = useState(false);
@@ -327,11 +340,16 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
     setLoginBusy(true);
     fetch('/api/admin/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
       .then(async (response) => {
-        if (!response.ok) throw new Error('SESSION_CHECK_FAILED');
+        if (!response.ok) {
+          const err = new Error('SESSION_CHECK_FAILED') as Error & { status?: number };
+          err.status = response.status;
+          throw err;
+        }
         return response.json();
       })
       .then((result: { authenticated?: boolean }) => {
         if (!live) return;
+        setOfflineMode(false);
         if (result.authenticated === true) {
           saveAdminSession('owner');
           setSessionId('owner');
@@ -344,22 +362,92 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
           setUnlocked(false);
         }
       })
-      .catch(() => {
+      .catch((err: Error & { status?: number }) => {
         if (!live) return;
-        clearAdminSession();
-        setSessionId('');
-        setUnlocked(false);
-        setError('Connexion sécurisée indisponible. Vérifiez votre connexion Internet et la configuration du service, puis réessayez.');
+        const status = err?.status;
+        // Service réellement absent (hébergement statique) : on bascule sur
+        // l'accès local au lieu de bloquer l'administrateur principal.
+        if (status === undefined || status === 404 || status === 405 || status === 501) {
+          setOfflineMode(true);
+          setLocalConfigured(hasLocalAdminPassword());
+          if (hasLocalAdminPassword() && isPrincipalAdminSession()) {
+            setSessionId('owner');
+            setUnlocked(true);
+            setError('');
+          } else {
+            setSessionId('');
+            setUnlocked(false);
+            setError(hasLocalAdminPassword()
+              ? ''
+              : 'Service sécurisé absent sur cet hébergement. Créez le mot de passe administrateur de cet appareil (mode local).');
+          }
+        } else {
+          clearAdminSession();
+          setSessionId('');
+          setUnlocked(false);
+          setError('Connexion sécurisée indisponible. Vérifiez votre connexion Internet et la configuration du service, puis réessayez.');
+        }
       })
       .finally(() => { if (live) setLoginBusy(false); });
     return () => { live = false; };
   }, [loginMode]);
+
+  /* v95 : pastille « Paiements » — les demandes arrivent du serveur. */
+  useEffect(() => {
+    if (loginMode !== 'owner' || !unlocked) return;
+    let live = true;
+    const refreshCount = () => {
+      void fetchNewRequestsCount().then((count) => { if (live) setNewPaymentRequests(count); });
+    };
+    refreshCount();
+    const timer = window.setInterval(refreshCount, 60_000);
+    const onFocus = () => refreshCount();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [loginMode, unlocked]);
 
   async function login() {
     const input = password;
     if (loginMode === 'owner') {
       setLoginBusy(true);
       setError('');
+      setLocalNotice('');
+      if (offlineMode) {
+        try {
+          if (!localConfigured) {
+            if (input.trim().length < 8) {
+              setError('Choisissez un mot de passe d’au moins 8 caractères.');
+              return;
+            }
+            if (input !== confirmPassword) {
+              setError('Les deux mots de passe ne correspondent pas.');
+              return;
+            }
+            await setLocalAdminPassword(input);
+            setLocalConfigured(true);
+            setConfirmPassword('');
+          } else if (!(await verifyLocalAdminPassword(input))) {
+            setError('Mot de passe local incorrect.');
+            return;
+          }
+          saveAdminSession('owner');
+          setSessionId('owner');
+          setUnlocked(true);
+          setPassword('');
+          setTab('paiements');
+          setError('');
+          setLocalNotice('Mode local : les accès et codes gérés ici restent sur cet appareil.');
+        } catch {
+          setError('Impossible d’enregistrer le mot de passe local sur cet appareil.');
+        } finally {
+          setLoginBusy(false);
+        }
+        return;
+      }
       try {
         const response = await fetch('/api/admin/session', {
           method: 'POST',
@@ -377,11 +465,15 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
         setSessionId('owner');
         setUnlocked(true);
         setPassword('');
-        setTab('resources');
+        setTab('paiements');
         setError('');
         void refreshServerLicenses();
       } catch {
-        setError('Impossible de joindre le service sécurisé. Vérifiez votre connexion et réessayez.');
+        setOfflineMode(true);
+        setLocalConfigured(hasLocalAdminPassword());
+        setError(hasLocalAdminPassword()
+          ? 'Service sécurisé injoignable : utilisez le mot de passe local de cet appareil.'
+          : 'Service sécurisé injoignable. Créez le mot de passe administrateur de cet appareil pour continuer hors connexion.');
       } finally {
         setLoginBusy(false);
       }
@@ -843,8 +935,16 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
               {ownerMode ? 'Entrée réservée au principal.' : 'Saisissez votre code personnel à 6 chiffres.'}
             </p>
           </div>
+          {ownerMode && offlineMode && (
+            <div data-testid="admin-mode-local" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+              <span className="font-bold">Mode local (hors serveur).</span>{' '}
+              {localConfigured
+                ? 'Saisissez le mot de passe administrateur de cet appareil.'
+                : 'Première ouverture hors serveur : choisissez le mot de passe administrateur de cet appareil (8 caractères minimum).'}
+            </div>
+          )}
           <label className="mb-1 block text-sm font-bold text-slate-700">
-            {ownerMode ? 'Mot de passe principal' : 'Code personnel de l’équipe'}
+            {ownerMode ? (offlineMode && !localConfigured ? 'Créer le mot de passe administrateur' : 'Mot de passe principal') : 'Code personnel de l’équipe'}
           </label>
           <div className="relative mb-3">
             <KeyRound className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
@@ -857,13 +957,33 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
               onKeyDown={(event) => event.key === 'Enter' && login()}
               className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-widest"
               placeholder={ownerMode ? 'Mot de passe' : '000000'}
+              data-testid="admin-mot-de-passe"
             />
           </div>
+          {ownerMode && offlineMode && !localConfigured && (
+            <div className="relative mb-3">
+              <KeyRound className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                onKeyDown={(event) => event.key === 'Enter' && login()}
+                className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-widest"
+                placeholder="Confirmer le mot de passe"
+                data-testid="admin-mot-de-passe-confirmation"
+              />
+            </div>
+          )}
           {!ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Chaque code est individuel et n’ouvre que les fonctions de votre rôle. Si votre code a expiré, contactez le principal.</p>}
-          {ownerMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Connexion vérifiée par le serveur; Internet est requis pour l’administration et l’émission des codes. Les codes déjà émis restent activables hors connexion.</p>}
+          {ownerMode && !offlineMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Connexion vérifiée par le serveur. L’onglet <span className="font-semibold">Paiements</span> permet de générer le code de déverrouillage d’un contenu payant et de l’envoyer à l’utilisateur.</p>}
+          {ownerMode && offlineMode && <p className="mb-3 text-xs leading-relaxed text-slate-500">Les codes émis en mode local ne fonctionnent que sur cet appareil. Pour déverrouiller les contenus de vos utilisateurs, publiez l’administration avec le service sécurisé (déploiement Vercel).</p>}
+          {localNotice && <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-800">{localNotice}</p>}
           {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>}
-          <button onClick={login} disabled={loginBusy || (!ownerMode && !teamLoaded)} className="w-full rounded-xl bg-emerald-800 py-3 font-bold text-white disabled:opacity-50">
-            {loginBusy ? 'Vérification sécurisée…' : ownerMode ? 'Ouvrir l’administration principale' : 'Ouvrir mon espace équipe'}
+          <button onClick={login} disabled={loginBusy || (!ownerMode && !teamLoaded)} data-testid="admin-connexion" className="w-full rounded-xl bg-emerald-800 py-3 font-bold text-white disabled:opacity-50">
+            {loginBusy ? 'Vérification…' : ownerMode
+              ? (offlineMode && !localConfigured ? 'Créer l’accès et ouvrir l’administration' : 'Ouvrir l’administration principale')
+              : 'Ouvrir mon espace équipe'}
           </button>
           <button
             type="button"
@@ -873,6 +993,25 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
           >
             Retour à l’écran d’activation
           </button>
+          {ownerMode && offlineMode && localConfigured && (
+            <button
+              type="button"
+              onClick={() => {
+                try { localStorage.removeItem('msp_admin_local_password'); } catch { /* ignore */ }
+                clearAdminSession();
+                setLocalConfigured(false);
+                setSessionId('');
+                setUnlocked(false);
+                setPassword('');
+                setConfirmPassword('');
+                setError('');
+                setLocalNotice('Accès local réinitialisé : choisissez un nouveau mot de passe administrateur.');
+              }}
+              className="mt-3 w-full py-2 text-xs font-semibold text-slate-500 underline underline-offset-4"
+            >
+              Mot de passe local oublié ? Réinitialiser cet appareil
+            </button>
+          )}
           <div className="mt-3 flex justify-center gap-4 text-xs">
             <button onClick={() => navigate(ownerMode ? '/equipe' : '/admin-dashboard')} className="text-emerald-800 underline underline-offset-4">
               {ownerMode ? 'Accès équipe' : 'Accès principal'}
@@ -967,7 +1106,16 @@ export default function AdminDashboardScreen({ loginMode = 'team' }: { loginMode
               governance: { icon: Settings, label: 'Gouvernance' },
               support: { icon: MessageCircle, label: 'Assistance' },
             };
-            return <TabButton key={t} active={tab === t} onClick={() => setTab(t)} icon={cfg[t].icon} label={cfg[t].label} />;
+            return (
+              <TabButton
+                key={t}
+                active={tab === t}
+                onClick={() => { setTab(t); if (t === 'paiements') setNewPaymentRequests(0); }}
+                icon={cfg[t].icon}
+                label={cfg[t].label}
+                badge={t === 'paiements' ? newPaymentRequests : 0}
+              />
+            );
           })}
         </div>
 
@@ -1475,11 +1623,16 @@ function Stat({ icon: Icon, value, label }: { icon: typeof Users; value: number;
   );
 }
 
-function TabButton({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Users; label: string }) {
+function TabButton({ active, onClick, icon: Icon, label, badge = 0 }: { active: boolean; onClick: () => void; icon: typeof Users; label: string; badge?: number }) {
   return (
-    <button onClick={onClick} className={`rounded-xl p-3 text-sm font-semibold flex flex-col items-center gap-1 ${active ? 'bg-emerald-600 text-white' : 'bg-white text-gray-600 border'}`}>
+    <button onClick={onClick} data-testid={`admin-onglet-${label.toLowerCase()}`} className={`relative rounded-xl p-3 text-sm font-semibold flex flex-col items-center gap-1 ${active ? 'bg-emerald-600 text-white' : 'bg-white text-gray-600 border'}`}>
       <Icon className="w-5 h-5" />
       {label}
+      {badge > 0 && (
+        <span className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-black leading-none text-white ring-2 ring-white">
+          {badge > 9 ? '9+' : badge}
+        </span>
+      )}
     </button>
   );
 }
