@@ -101,7 +101,7 @@ function parseCookie(req, name) {
 
 function cookieHeader(value, maxAge) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  return `${ADMIN_COOKIE}=${encodeURIComponent(value)}; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+  return `${ADMIN_COOKIE}=${encodeURIComponent(value)}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
 function encodeJson(value) {
