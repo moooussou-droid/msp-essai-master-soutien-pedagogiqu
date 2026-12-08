@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { ClassData, Subject, Note, EvaluationId, sortStudents, EVALUATIONS, findBestNote, findNoteInEvaluation } from './database';
+import type { PdfDocumentHeader } from './studentListPdf';
 
 const OFFICIAL_SUBJECT_ORDER = [
   'Dictée',
@@ -181,7 +182,92 @@ function fillSheet(
   }
 }
 
-export async function generateEducMasterExcel(classData: ClassData): Promise<{ blob: Blob; filename: string }> {
+
+/**
+ * Ajoute l'en-tête du document d'origine (école, classe, année, période,
+ * enseignant, effectif) dans une feuille dédiée « En-tête », SANS toucher aux
+ * feuilles de notes : le modèle officiel reste importable tel quel par
+ * EducMaster. L'en-tête est aussi répété à l'impression de chaque feuille.
+ */
+export function applyDocumentHeader(
+  workbook: ExcelJS.Workbook,
+  classData: ClassData,
+  header?: Partial<PdfDocumentHeader> | null,
+) {
+  const school = (header?.school || classData.school || '').trim();
+  const className = (header?.className || classData.name || classData.level || '').trim();
+  const schoolYear = (header?.schoolYear || classData.schoolYear || '').trim();
+  const sequence = (header?.sequence || classData.sequence || '').trim();
+  const teacher = (header?.teacher || '').trim();
+  const direction = (header?.direction || '').trim();
+  const effectif = (header?.effectif || '').trim();
+
+  const lines = [school, className, schoolYear, sequence, teacher, direction, effectif]
+    .filter(Boolean)
+    .map(line => `&C&"Arial,Bold"${line.replace(/&/g, '&&')}`);
+  if (lines.length) {
+    workbook.eachSheet(sheet => {
+      sheet.headerFooter.oddHeader = lines.join('\n');
+      sheet.headerFooter.oddFooter = '&C&"Arial,Regular"Page &P / &N';
+    });
+  }
+
+  const hasContent = school || className || schoolYear || sequence || teacher || direction || effectif;
+  if (!hasContent) return;
+
+  const sheet = workbook.addWorksheet('En-tête', { views: [{ state: 'frozen', ySplit: 0 }] });
+  // La feuille de renseignements doit s'ouvrir en premier.
+  try { (sheet as unknown as { orderNo: number }).orderNo = 0; } catch { /* ordre par défaut conservé */ }
+  sheet.columns = [{ width: 26 }, { width: 62 }];
+
+  sheet.mergeCells('A1:B1');
+  sheet.getCell('A1').value = 'EN-TÊTE DU DOCUMENT D’ORIGINE';
+  sheet.getCell('A1').font = { bold: true, size: 13, name: 'Arial', color: { argb: 'FF006B4F' } };
+  sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  sheet.getRow(1).height = 24;
+
+  const rows: Array<[string, string]> = [
+    ['École', school],
+    ['Classe', className],
+    ['Année scolaire', schoolYear],
+    ['Période', sequence],
+    ['Enseignant', teacher],
+    ['Direction', direction],
+    ['Effectif annoncé', effectif],
+  ];
+  let rowIndex = 3;
+  for (const [label, value] of rows) {
+    if (!value) continue;
+    const labelCell = sheet.getCell(rowIndex, 1);
+    labelCell.value = label;
+    labelCell.font = { bold: true, size: 10, name: 'Arial' };
+    labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8F5EF' } };
+    labelCell.border = { bottom: { style: 'thin' } };
+    const valueCell = sheet.getCell(rowIndex, 2);
+    valueCell.value = value;
+    valueCell.font = { size: 10, name: 'Arial' };
+    valueCell.border = { bottom: { style: 'thin' } };
+    rowIndex++;
+  }
+
+  if (header?.rawLines?.length) {
+    rowIndex++;
+    sheet.getCell(rowIndex, 1).value = 'Lignes lues dans le PDF';
+    sheet.getCell(rowIndex, 1).font = { bold: true, size: 10, name: 'Arial', color: { argb: 'FF555555' } };
+    rowIndex++;
+    for (const line of header.rawLines.slice(0, 12)) {
+      sheet.getCell(rowIndex, 1).value = line;
+      sheet.mergeCells(rowIndex, 1, rowIndex, 2);
+      sheet.getCell(rowIndex, 1).font = { size: 9, name: 'Arial', color: { argb: 'FF777777' } };
+      rowIndex++;
+    }
+  }
+}
+
+export async function generateEducMasterExcel(
+  classData: ClassData,
+  header?: Partial<PdfDocumentHeader> | null,
+): Promise<{ blob: Blob; filename: string }> {
   const workbook = new ExcelJS.Workbook();
 
   // Export toujours dans l'ordre officiel exigé par EducMaster, même si l'enseignant
@@ -213,10 +299,12 @@ export async function generateEducMasterExcel(classData: ClassData): Promise<{ b
     `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
     `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const year = now.getFullYear();
-  const schoolSafe = classData.school.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
-  const classSafe = classData.name.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+  const schoolSafe = (header?.school || classData.school).replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+  const classSafe = (header?.className || classData.name).replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
 
   const filename = `${timestamp}_model-importation-note_${year}-epp-${schoolSafe}-${classSafe}.xlsx`;
+
+  applyDocumentHeader(workbook, classData, header);
 
   // Generate buffer
   const buffer = await workbook.xlsx.writeBuffer();

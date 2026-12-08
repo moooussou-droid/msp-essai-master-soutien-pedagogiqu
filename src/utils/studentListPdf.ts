@@ -20,7 +20,29 @@ export interface StudentListDraft {
   rawLine: string;
 }
 
+/**
+ * En-tête imprimé au-dessus du tableau dans les PDF reçus (école, classe,
+ * année, période, enseignant…). Il est désormais lu puis proposé à la
+ * correction avant l'export Excel, au lieu d'être ignoré.
+ */
+export interface PdfDocumentHeader {
+  school: string;
+  className: string;
+  schoolYear: string;
+  sequence: string;
+  teacher: string;
+  direction: string;
+  effectif: string;
+  rawLines: string[];
+}
+
+export const EMPTY_PDF_HEADER: PdfDocumentHeader = {
+  school: '', className: '', schoolYear: '', sequence: '',
+  teacher: '', direction: '', effectif: '', rawLines: [],
+};
+
 export interface StudentPdfExtraction {
+  header: PdfDocumentHeader;
   students: StudentListDraft[];
   pages: number;
   textPages: number;
@@ -137,6 +159,14 @@ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' | 
   const normalized = fold(raw);
   if (!raw || /^(page|total|effectif|liste des eleves|liste eleves|nom prenom|noms prenoms)\b/.test(normalized)) return null;
   if (/\b(matricule|nom|prenoms?|sexe|genre)\b/.test(normalized) && normalized.split(' ').length <= 9) return null;
+  // En-têtes administratifs : jamais des élèves (le tableau commence après eux).
+  if (/^(republique|ministere|gouvernement|prefecture|departement|commune|arrondissement|region|inspection|direction|ecole|complexe|college|lycee|cours|institut|classe|annee scolaire|annee academique|effectif|enseignant|professeur|maitre|maitresse|directeur|directrice|proviseur|semestre|trimestre|periode|note|observation|signature|logo)\b/.test(normalized)) return null;
+  // Une ligne avec deux-points est une étiquette administrative, pas un nom.
+  if (/:/.test(raw) && raw.split(' ').length <= 8) return null;
+  // « 1er Trimestre », « 2ème Semestre »…
+  if (/\b(trimestre|semestre)\b/.test(normalized) && normalized.split(' ').length <= 4) return null;
+  // Colonne de référence en tête de ligne (« DOSSIER HOUNKPATIN Alice F »).
+  if (/^(dossier|fiche|reference|ref|code|numero)\b/.test(normalized) && normalized.split(' ').length >= 3) return null;
 
   const parts = raw.split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
@@ -159,9 +189,104 @@ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' | 
   return { matricule, nom, prenoms, sexe };
 }
 
+
+function headerValue(line: string, label: RegExp): string {
+  const match = line.match(label);
+  if (!match) return '';
+  const raw = match[1] ?? '';
+  return cleanField(raw);
+}
+
+function cleanField(value: string): string {
+  return cleanText(value)
+    .replace(/^[\s:;\-–—•.]+/, '')
+    .replace(/[\s:;\-–—•]+$/, '')
+    .trim();
+}
+
+function formatSequence(value: string): string {
+  const folded = fold(value);
+  const numberMatch = folded.match(/(1er|1ere|1re|2e|2eme|2nde|3e|3eme|premier|premiere|deuxieme|troisieme)/);
+  const kind = /semestre/.test(folded) ? 'Semestre' : /trimestre/.test(folded) ? 'Trimestre' : '';
+  if (!kind) return cleanField(value);
+  const map: Record<string, string> = {
+    '1er': '1er', '1ere': '1er', '1re': '1er', premier: '1er', premiere: '1er',
+    '2e': '2e', '2eme': '2e', deuxieme: '2e',
+    '2nde': '2nde', '3e': '3e', '3eme': '3e', troisieme: '3e',
+  };
+  const prefix = numberMatch ? map[numberMatch[1]] || numberMatch[1] : '';
+  return prefix ? `${prefix} ${kind}` : kind;
+}
+
+/**
+ * Lit l'en-tête d'un document (tout ce qui précède le tableau des élèves).
+ * Tolère les PDF texte comme les sorties OCR : les libellés sont recherchés
+ * sur la ligne entière, sans dépendre d'une mise en forme précise.
+ */
+export function parsePdfHeader(tokens: PdfRosterToken[]): PdfDocumentHeader {
+  const rows = groupTokens(tokens);
+  if (!rows.length) return { ...EMPTY_PDF_HEADER };
+
+  // Le tableau commence au premier en-tête de colonnes (Nom / Prénoms…).
+  let startIndex = rows.findIndex(row => isHeaderRow(row));
+  if (startIndex <= 0) {
+    // Sinon : première ligne interprétable comme un élève.
+    const firstStudent = rows.findIndex(row => parseFreeLine([...row]));
+    startIndex = firstStudent > 0 ? firstStudent : Math.min(rows.length, 14);
+  }
+  const headerRows = rows.slice(0, Math.min(startIndex, 16));
+  const lines = headerRows
+    .map(row => cleanText(row.sort((a, b) => a.x - b.x).map(token => token.text).join(' ')))
+    .filter(line => line.length >= 2);
+
+  const header: PdfDocumentHeader = { ...EMPTY_PDF_HEADER, rawLines: lines };
+  for (const line of lines) {
+    const folded = fold(line);
+    if (!header.school && /^(groupe scolaire|complexe scolaire|complexe|college|lycee|cours|ecole|institut|cep|ceg)\b/.test(folded)) {
+      // Le nom complet est conservé (« Complexe scolaire Les Palmiers ») ;
+      // seule la forme étiquetée « École : … » est réduite à sa valeur.
+      const colon = line.indexOf(':');
+      header.school = cleanField(colon > 0 ? line.slice(colon + 1) : line);
+    }
+    if (!header.className) {
+      const value = headerValue(line, /\bclasse\s*(?:de|:)?\s*([A-Za-z0-9À-ÿ°º'’\- ]{1,40})/i);
+      if (value) header.className = value;
+    }
+    if (!header.schoolYear) {
+      const match = line.match(/\b(20\d{2})\s*[-–—/]\s*(20\d{2})\b/);
+      if (match) header.schoolYear = `${match[1]}-${match[2]}`;
+    }
+    if (!header.sequence && /\b(trimestre|semestre)\b/i.test(folded)) {
+      const match = line.match(/((?:1er|1re|1ère|2e|2ème|2nde|3e|3ème|premier|première|deuxième|troisième)\s*(?:trimestre|semestre)|\btrimestre\b|\bsemestre\b)/i);
+      if (match) header.sequence = formatSequence(match[1]);
+    }
+    if (!header.teacher) {
+      const value = headerValue(line, /\b(?:enseignant(?:e)?|professeur|ma[iî]tre(?:sse)?)\s*(?:principal(?:e)?)?\s*:?\s*([A-Za-zÀ-ÿ.'’\- ]{2,60})/i);
+      if (value) header.teacher = value;
+    }
+    if (!header.direction) {
+      const value = headerValue(line, /\b(?:directeur|directrice|proviseur|principal|chef d[’']?établissement)\s*:?\s*([A-Za-zÀ-ÿ.'’\- ]{2,60})/i);
+      if (value) header.direction = value;
+    }
+    if (!header.effectif) {
+      const match = line.match(/\b(?:effectif|nombre d[’']?[eé]l[eè]ves)\s*:?\s*(\d{1,3})\b/i)
+        || line.match(/\b(\d{1,3})\s*[eé]l[eè]ves?\b/i);
+      if (match) header.effectif = match[1];
+    }
+  }
+  // Un en-tête sans aucun champ utile n'apporte rien à l'utilisateur.
+  const hasField = Boolean(header.school || header.className || header.schoolYear
+    || header.sequence || header.teacher || header.direction || header.effectif);
+  return hasField ? header : { ...EMPTY_PDF_HEADER, rawLines: lines };
+}
+
 /** Parse des lignes PDF/OCR en élèves, en utilisant les colonnes quand l'entête est détecté. */
 export function parsePdfRosterTokens(tokens: PdfRosterToken[]): StudentListDraft[] {
-  const rows = groupTokens(tokens);
+  const allRows = groupTokens(tokens);
+  // Le tableau commence à la première ligne d'en-tête de colonnes : tout ce qui
+  // est au-dessus (école, classe, année, consignes) n'est PAS un élève.
+  const headerIndex = allRows.findIndex(row => isHeaderRow(row));
+  const rows = headerIndex >= 0 ? allRows.slice(headerIndex) : allRows;
   let headers: HeaderColumn[] | null = null;
   const found: StudentListDraft[] = [];
   const seen = new Set<string>();
@@ -242,6 +367,7 @@ export async function extractStudentListFromPdf(
   }
 
   const allTokens: PdfRosterToken[] = [];
+  let firstPageTokens: PdfRosterToken[] = [];
   let textPages = 0;
   let ocrPages = 0;
   let worker: any = null;
@@ -252,6 +378,7 @@ export async function extractStudentListFromPdf(
       const page = await pdf.getPage(pageNumber);
       const content = await page.getTextContent();
       const pageTokens = tokensFromPdfText(content.items || []);
+      if (pageNumber === 1) firstPageTokens = pageTokens;
       if (hasUsefulText(pageTokens)) {
         allTokens.push(...pageTokens);
         textPages++;
@@ -310,11 +437,16 @@ export async function extractStudentListFromPdf(
     try { await pdf.destroy(); } catch { /* fermeture best-effort */ }
   }
 
+  const header = parsePdfHeader(firstPageTokens.length ? firstPageTokens : allTokens);
   const students = parsePdfRosterTokens(allTokens);
   if (students.length === 0) warnings.push('Aucun nom n’a été reconnu automatiquement. Vous pouvez ajouter les élèves manuellement dans l’aperçu ou fournir un PDF plus net.');
   if (students.some(student => !student.matricule)) warnings.push('Certains matricules sont absents du PDF ou n’ont pas été reconnus; ils resteront vides tant que vous ne les complétez pas.');
   if (ocrPages > 0) warnings.push('L’OCR est une lecture automatique : vérifiez soigneusement l’orthographe des noms et des matricules avant de télécharger le classeur.');
+  if (header.rawLines.length && !(header.school || header.className || header.schoolYear)) {
+    warnings.push('Un en-tête a été repéré en haut de la première page mais aucun champ reconnu (école, classe, année) : complétez-le dans la section « En-tête du PDF ».');
+  }
   return {
+    header,
     students,
     pages: pdf.numPages,
     textPages,
