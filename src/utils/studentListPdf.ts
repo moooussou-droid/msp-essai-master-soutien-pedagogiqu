@@ -137,6 +137,11 @@ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' | 
   const normalized = fold(raw);
   if (!raw || /^(page|total|effectif|liste des eleves|liste eleves|nom prenom|noms prenoms)\b/.test(normalized)) return null;
   if (/\b(matricule|nom|prenoms?|sexe|genre)\b/.test(normalized) && normalized.split(' ').length <= 9) return null;
+  // L'en-tête du document est ignoré intégralement : jamais un élève.
+  if (/^(republique|ministere|gouvernement|prefecture|departement|commune|arrondissement|region|inspection|direction|ecole|complexe|college|lycee|cours|institut|classe|annee scolaire|annee academique|effectif|enseignant|professeur|maitre|maitresse|directeur|directrice|proviseur|semestre|trimestre|periode|note|observation|signature|logo)\b/.test(normalized)) return null;
+  if (/:/.test(raw) && raw.split(' ').length <= 8) return null;
+  if (/\b(trimestre|semestre)\b/.test(normalized) && normalized.split(' ').length <= 4) return null;
+  if (/^(dossier|fiche|reference|ref|code|numero)\b/.test(normalized) && normalized.split(' ').length >= 3) return null;
 
   const parts = raw.split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
@@ -161,7 +166,11 @@ function parseFreeLine(tokens: PdfRosterToken[]): Omit<StudentListDraft, 'id' | 
 
 /** Parse des lignes PDF/OCR en élèves, en utilisant les colonnes quand l'entête est détecté. */
 export function parsePdfRosterTokens(tokens: PdfRosterToken[]): StudentListDraft[] {
-  const rows = groupTokens(tokens);
+  const allRows = groupTokens(tokens);
+  // L'en-tête (école, classe, année, consignes, logo…) est totalement ignoré :
+  // la lecture commence à la première ligne d'en-tête de colonnes du tableau.
+  const firstTableRow = allRows.findIndex(row => isHeaderRow(row));
+  const rows = firstTableRow >= 0 ? allRows.slice(firstTableRow) : allRows;
   let headers: HeaderColumn[] | null = null;
   const found: StudentListDraft[] = [];
   const seen = new Set<string>();

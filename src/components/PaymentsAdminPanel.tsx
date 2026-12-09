@@ -50,6 +50,12 @@ export default function PaymentsAdminPanel() {
   const [serverState, setServerState] = useState<'loading' | PaymentRegistryStatus>('loading');
   const [registryMessage, setRegistryMessage] = useState('');
   const [seenTick, setSeenTick] = useState(0);
+  /* Session serveur : le mot de passe principal (celui du serveur, différent
+     du mot de passe local de l'appareil) ouvre le cookie signé qui autorise la
+     lecture du registre. */
+  const [serverPassword, setServerPassword] = useState('');
+  const [serverLoginBusy, setServerLoginBusy] = useState(false);
+  const [serverLoginError, setServerLoginError] = useState('');
   const mounted = useRef(true);
 
   // Calcul manuel d'un code
@@ -202,6 +208,59 @@ export default function PaymentsAdminPanel() {
               {serverState === 'error' && 'Registre momentanément indisponible'}
             </p>
             <p className="mt-0.5">{registryMessage}</p>
+            {serverState === 'unauthorized' && (
+              <form
+                className="mt-2 flex flex-col gap-1.5 sm:flex-row"
+                onSubmit={async event => {
+                  event.preventDefault();
+                  if (!serverPassword.trim() || serverLoginBusy) return;
+                  setServerLoginBusy(true);
+                  setServerLoginError('');
+                  try {
+                    const response = await fetch('/api/admin/session', {
+                      method: 'POST',
+                      credentials: 'same-origin',
+                      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                      body: JSON.stringify({ password: serverPassword }),
+                    });
+                    let body: { authenticated?: boolean; message?: string; error?: string } = {};
+                    try { body = await response.json(); } catch { /* réponse non JSON */ }
+                    if (!response.ok || body.authenticated !== true) {
+                      setServerLoginError(body.message || body.error || 'Mot de passe principal refusé.');
+                      return;
+                    }
+                    setServerPassword('');
+                    setServerState('loading');
+                    void refresh();
+                  } catch {
+                    setServerLoginError('Service injoignable : vérifiez la connexion puis réessayez.');
+                  } finally {
+                    setServerLoginBusy(false);
+                  }
+                }}
+              >
+                <label className="sr-only" htmlFor="admin-session-mot-de-passe">Mot de passe principal</label>
+                <input
+                  id="admin-session-mot-de-passe"
+                  data-testid="admin-session-mot-de-passe"
+                  type="password"
+                  autoComplete="current-password"
+                  value={serverPassword}
+                  onChange={event => setServerPassword(event.target.value)}
+                  placeholder="Mot de passe principal"
+                  className="min-w-0 flex-1 rounded-md border border-blue-200 bg-white px-2 py-1 text-[11px] text-gray-800"
+                />
+                <button
+                  type="submit"
+                  disabled={serverLoginBusy || !serverPassword.trim()}
+                  data-testid="admin-session-ouvrir"
+                  className="inline-flex items-center justify-center gap-1 rounded-md bg-blue-700 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                >
+                  <Lock className="w-3 h-3" /> {serverLoginBusy ? 'Ouverture…' : 'Ouvrir la session serveur'}
+                </button>
+                {serverLoginError && <p role="alert" className="text-[11px] font-semibold text-red-700 sm:basis-full">{serverLoginError}</p>}
+              </form>
+            )}
             <button
               onClick={() => { setServerState('loading'); void refresh(); }}
               data-testid="admin-registre-reessayer"
