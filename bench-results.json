@@ -1,0 +1,609 @@
+{
+ "questions": [
+  {
+   "num": "1",
+   "expected": "b",
+   "pts": 1,
+   "exo": 1
+  },
+  {
+   "num": "2",
+   "expected": "a",
+   "pts": 1,
+   "exo": 1
+  },
+  {
+   "num": "3",
+   "expected": "C",
+   "pts": 1,
+   "exo": 1
+  },
+  {
+   "num": "4",
+   "expected": "48",
+   "pts": 1,
+   "exo": 2
+  },
+  {
+   "num": "5",
+   "expected": "1 250",
+   "pts": 1,
+   "exo": 2
+  },
+  {
+   "num": "6",
+   "expected": "Les enfants jouent dans la cour de l'école.",
+   "pts": 2.5,
+   "exo": 3
+  },
+  {
+   "num": "7",
+   "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+   "pts": 2.5,
+   "exo": 3
+  }
+ ],
+ "copies": [
+  {
+   "name": "copie-1-adjo",
+   "ms": 1035,
+   "ocrSample": [
+    "ÉVALUATION N°3 — CM2 A",
+    "NOM : ADJO MARIUS CLASSE : CM2 A",
+    "Exercice 1 : QCM",
+    "1.b"
+   ],
+   "grade": {
+    "name": "ADJO MARIUS CLASSE : CM2 A",
+    "meta": {
+     "nom": "ADJO MARIUS CLASSE : CM2 A"
+    },
+    "perQ": [
+     {
+      "num": "1",
+      "expected": "b",
+      "actual": "b",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "2",
+      "expected": "a",
+      "actual": "a",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "3",
+      "expected": "C",
+      "actual": "C",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "4",
+      "expected": "48",
+      "actual": "48",
+      "type": "num",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "5",
+      "expected": "1 250",
+      "actual": "1250",
+      "type": "num",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "6",
+      "expected": "Les enfants jouent dans la cour de l'école.",
+      "actual": "Les enfants jouent dans la cour de l'école.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     },
+     {
+      "num": "7",
+      "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+      "actual": "Le participe passé s'accorde avec le sujet du verbe.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     }
+    ],
+    "earned": 10,
+    "possible": 10,
+    "pending": 0
+   }
+  },
+  {
+   "name": "copie-2-setondji",
+   "ms": 1086,
+   "ocrSample": [
+    "ÉVALUATION N°3 — CM2 A",
+    "NOM : SETONDJI Alphonse CLASSE : CM2 A",
+    "Exercice 1 : QCM",
+    "1.b"
+   ],
+   "grade": {
+    "name": "SETONDJI Alphonse CLASSE : CM2 A",
+    "meta": {
+     "nom": "SETONDJI Alphonse CLASSE : CM2 A"
+    },
+    "perQ": [
+     {
+      "num": "1",
+      "expected": "b",
+      "actual": "b",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "2",
+      "expected": "a",
+      "actual": "C",
+      "type": "qcm",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "3",
+      "expected": "C",
+      "actual": "C",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "4",
+      "expected": "48",
+      "actual": "46",
+      "type": "num",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "5",
+      "expected": "1 250",
+      "actual": "1250",
+      "type": "num",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "6",
+      "expected": "Les enfants jouent dans la cour de l'école.",
+      "actual": "Les enfants jouent dans la cour de l'école.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     },
+     {
+      "num": "7",
+      "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+      "actual": "Le participe passé s'accorde avec le sujet du verbe.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     }
+    ],
+    "earned": 8,
+    "possible": 10,
+    "pending": 0
+   }
+  },
+  {
+   "name": "copie-3-kossi",
+   "ms": 1067,
+   "ocrSample": [
+    "ÉVALUATION N°3 — CM2 A",
+    "NOM : KOSSI Rachelle CLASSE : CM2 A",
+    "Exercice 1 : QCM",
+    "1. a"
+   ],
+   "grade": {
+    "name": "KOSSI Rachelle CLASSE : CM2 A",
+    "meta": {
+     "nom": "KOSSI Rachelle CLASSE : CM2 A"
+    },
+    "perQ": [
+     {
+      "num": "1",
+      "expected": "b",
+      "actual": "a",
+      "type": "qcm",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "2",
+      "expected": "a",
+      "actual": "b",
+      "type": "qcm",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "3",
+      "expected": "C",
+      "actual": "a",
+      "type": "qcm",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "4",
+      "expected": "48",
+      "actual": "12",
+      "type": "num",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "5",
+      "expected": "1 250",
+      "actual": "350",
+      "type": "num",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "6",
+      "expected": "Les enfants jouent dans la cour de l'école.",
+      "actual": "Les enfants dorment à la maison.",
+      "type": "text",
+      "score": 0.43,
+      "verdict": "check",
+      "pts": 2.5,
+      "earned": null
+     },
+     {
+      "num": "7",
+      "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+      "actual": "Le participe passé ne s'accorde jamais avec le sujet.",
+      "type": "text",
+      "score": 0.62,
+      "verdict": "check",
+      "pts": 2.5,
+      "earned": null
+     }
+    ],
+    "earned": 0,
+    "possible": 10,
+    "pending": 2
+   }
+  },
+  {
+   "name": "copie-4-fanou",
+   "ms": 918,
+   "ocrSample": [
+    "ÉVALUATION N°3 — CM2 A",
+    "NOM : FANOU Espoir CLASSE : CM2 A",
+    "Exercice 1 : QCM",
+    "1.b"
+   ],
+   "grade": {
+    "name": "FANOU Espoir CLASSE : CM2 A",
+    "meta": {
+     "nom": "FANOU Espoir CLASSE : CM2 A"
+    },
+    "perQ": [
+     {
+      "num": "1",
+      "expected": "b",
+      "actual": "b",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "2",
+      "expected": "a",
+      "actual": "a",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "3",
+      "expected": "C",
+      "actual": "d",
+      "type": "qcm",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "4",
+      "expected": "48",
+      "actual": "48",
+      "type": "num",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "5",
+      "expected": "1 250",
+      "actual": "900",
+      "type": "num",
+      "score": 0,
+      "verdict": "ko",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "6",
+      "expected": "Les enfants jouent dans la cour de l'école.",
+      "actual": "Les enfants jouent dans la cour",
+      "type": "text",
+      "score": 0.73,
+      "verdict": "check",
+      "pts": 2.5,
+      "earned": null
+     },
+     {
+      "num": "7",
+      "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+      "actual": "participe passé s'accorde",
+      "type": "text",
+      "score": 0.44,
+      "verdict": "check",
+      "pts": 2.5,
+      "earned": null
+     }
+    ],
+    "earned": 3,
+    "possible": 10,
+    "pending": 2
+   }
+  },
+  {
+   "name": "copie-5-hounkpatin",
+   "ms": 960,
+   "ocrSample": [
+    "ÉVALUATION N°3 — CM2 A",
+    "NOM : HOUNKPATIN Grâce CLASSE : CM2 A",
+    "Exercice 1: QCM",
+    "1.b"
+   ],
+   "grade": {
+    "name": "HOUNKPATIN Grâce CLASSE : CM2 A",
+    "meta": {
+     "nom": "HOUNKPATIN Grâce CLASSE : CM2 A"
+    },
+    "perQ": [
+     {
+      "num": "1",
+      "expected": "b",
+      "actual": "b",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "2",
+      "expected": "a",
+      "actual": "a",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "3",
+      "expected": "C",
+      "actual": "C",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "4",
+      "expected": "48",
+      "actual": "48",
+      "type": "num",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "5",
+      "expected": "1 250",
+      "actual": "1250",
+      "type": "num",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "6",
+      "expected": "Les enfants jouent dans la cour de l'école.",
+      "actual": "Les enfants jouent dans la cour de l'école.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     },
+     {
+      "num": "7",
+      "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+      "actual": "Le participe passé s'accorde avec le sujet du verbe.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     }
+    ],
+    "earned": 10,
+    "possible": 10,
+    "pending": 0
+   }
+  },
+  {
+   "name": "copie-6-agossou",
+   "ms": 911,
+   "ocrSample": [
+    "ÉVALUATION N°3 — CM2 A",
+    "NOM : AGOSSOU Damien CLASSE : CM2 A",
+    "Exercice 1 : QCM",
+    "1.b"
+   ],
+   "grade": {
+    "name": "AGOSSOU Damien CLASSE : CM2 A",
+    "meta": {
+     "nom": "AGOSSOU Damien CLASSE : CM2 A"
+    },
+    "perQ": [
+     {
+      "num": "1",
+      "expected": "b",
+      "actual": "b",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "2",
+      "expected": "a",
+      "actual": "a",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "3",
+      "expected": "C",
+      "actual": "C",
+      "type": "qcm",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 1,
+      "earned": 1
+     },
+     {
+      "num": "4",
+      "expected": "48",
+      "actual": "",
+      "type": "num",
+      "score": 0,
+      "verdict": "vide",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "5",
+      "expected": "1 250",
+      "actual": "",
+      "type": "num",
+      "score": 0,
+      "verdict": "vide",
+      "pts": 1,
+      "earned": 0
+     },
+     {
+      "num": "6",
+      "expected": "Les enfants jouent dans la cour de l'école.",
+      "actual": "Les enfants jouent dans la cour de l'école.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     },
+     {
+      "num": "7",
+      "expected": "Le participe passé s'accorde avec le sujet du verbe.",
+      "actual": "Le participe passé s'accorde avec le sujet du verbe.",
+      "type": "text",
+      "score": 1,
+      "verdict": "ok",
+      "pts": 2.5,
+      "earned": 2.5
+     }
+    ],
+    "earned": 8,
+    "possible": 10,
+    "pending": 0
+   }
+  }
+ ],
+ "corrigeMs": 1897,
+ "corrigeSample": [
+  "CORRIGÉ — ÉVALUATION N°3 — CM2 A",
+  "ÉCOLE PRIMAIRE SAINT-JOSEPH DE CALAVI",
+  "Exercice 1 : QCM (3 points)",
+  "1.b",
+  "2. a",
+  "3.C",
+  "Exercice 2 : Calcul (2 points)",
+  "4. 48",
+  "5.1 250",
+  "Exercice 3 : Français (5 points)",
+  "6. Les enfants jouent dans la cour de l'école.",
+  "7. Le participe passé s'accorde avec le sujet du"
+ ]
+}
