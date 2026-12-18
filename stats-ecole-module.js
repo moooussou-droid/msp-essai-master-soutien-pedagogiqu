@@ -52,7 +52,20 @@ function load() {
     });
   } catch (e) { /* données illisibles : repartir à blanc */ }
 }
+/* Migration des anciennes saisies : les « ont atteint » étaient saisis à la
+   main — on en déduit les « n'ont pas atteint » (composé − atteint) pour
+   respecter le nouveau mode de calcul automatique. */
+function migrate() {
+  CLASSES.forEach(function (k) {
+    k.epreuves.forEach(function (e) {
+      var r = ST.c[k.id].rows[e];
+      if (!has(r.gn) && has(r.go) && has(r.gc)) r.gn = String(Math.max(0, num(r.gc) - num(r.go)));
+      if (!has(r.fn) && has(r.fo) && has(r.fc)) r.fn = String(Math.max(0, num(r.fc) - num(r.fo)));
+    });
+  });
+}
 load();
+migrate();
 var saveT = null;
 function save() {
   clearTimeout(saveT);
@@ -66,20 +79,26 @@ function save() {
 function num(v) { var n = parseInt(v, 10); return isNaN(n) ? 0 : n; }
 function has(v) { return String(v || "").trim() !== ""; }
 function T(g, f) { return (has(g) || has(f)) ? String(num(g) + num(f)) : ""; }
+/* ATTEINTS = ayant composé − n'ont pas atteint le seuil (calcul automatique,
+   dès que l'utilisateur renseigne les non-atteints G et F ; saisir 0 si tous
+   ont atteint le seuil). */
+function A(c, n) { return (has(c) && has(n)) ? String(num(c) - num(n)) : ""; }
 function pct(a, c) {
   var n = num(c);
   if (!n) return "—";
   return Math.round(num(a) * 100 / n) + "%";
 }
 function rowCalc(r) {
+  var go = A(r.gc, r.gn), fo = A(r.fc, r.fn);
   return {
-    ti: T(r.gi, r.fi), tc: T(r.gc, r.fc), tn: T(r.gn, r.fn), ta: T(r.go, r.fo),
-    pg: pct(r.go, r.gc), pf: pct(r.fo, r.fc),
-    pt: pct(T(r.go, r.fo), T(r.gc, r.fc))
+    ti: T(r.gi, r.fi), tc: T(r.gc, r.fc), tn: T(r.gn, r.fn),
+    tg: go, tf: fo, ta: T(go, fo),
+    pg: pct(go, r.gc), pf: pct(fo, r.fc),
+    pt: pct(T(go, fo), T(r.gc, r.fc))
   };
 }
 function rowWarn(r) {
-  return num(r.go) > num(r.gc) || num(r.fo) > num(r.fc) ||
+  return num(r.gn) > num(r.gc) || num(r.fn) > num(r.fc) ||
          num(r.gc) > num(r.gi) || num(r.fc) > num(r.fi);
 }
 
@@ -126,6 +145,7 @@ var CSS_TXT = [
   "table.msse-t input[type=number]{width:46px;border:1px solid #ccd8d3;border-radius:6px;padding:4px 3px;font-size:12.5px;text-align:center;font-family:inherit}",
   "table.msse-t input[type=text]{width:100%;box-sizing:border-box;border:1px solid #ccd8d3;border-radius:6px;padding:4px 5px;font-size:12px;font-family:inherit}",
   "table.msse-t .auto{background:#f2f7f4;font-weight:700;color:#1d4c3b}",
+  "table.msse-t td.att{background:#e9f7ef;color:#14532d}",
   "table.msse-t tr.warn td{background:#fff3f0}",
   ".msse-mini{font-size:11px;color:#5c6f66;margin:8px 2px}",
   ".msse-tools{display:flex;gap:8px;flex-wrap:wrap;margin:10px 2px 0}",
@@ -268,19 +288,15 @@ function viewClasses(bd, ft) {
   var tools = E("div", "msse-tools");
   var k1 = E("button", "msse-kip", "Copier « Inscrits » → « Ont composé »");
   k1.addEventListener("click", function () { applyClass(function (r) { r.gc = r.gi; r.fc = r.fi; }); });
-  var k2 = E("button", "msse-kip", "Calculer « non atteints » = composés − atteints");
-  k2.addEventListener("click", function () { applyClass(function (r) {
-    if (has(r.gc) || has(r.fc)) { r.gn = String(Math.max(0, num(r.gc) - num(r.go))); r.fn = String(Math.max(0, num(r.fc) - num(r.fo))); }
-  }); });
   var k3 = E("button", "msse-kip", "Vider cette classe");
   k3.addEventListener("click", function () {
     var k = classeDe(ST.classe);
     k.epreuves.forEach(function (e) { ST.c[ST.classe].rows[e] = blankRow(); });
     save(); render(bd, ft);
   });
-  tools.append(k1, k2, k3);
+  tools.append(k1, k3);
   bd.append(tools);
-  var m = E("p", "msse-mini", "Colonnes T et % de réussite : calcul automatique (taux = admis ÷ ayant composé). « À renforcer » : effectifs d’élèves à consolider en Maths et en Français. Rangée rosée : effectif incohérent (atteints > composés ou composés > inscrits).");
+  var m = E("p", "msse-mini", "« Ont atteint le seuil » : calcul automatique = ayant composé − n’ont pas atteint (saisissez 0 si tous ont atteint le seuil). Colonnes T et % de réussite : automatiques (taux = admis ÷ ayant composé). « À renforcer » : effectifs d’élèves à consolider en Maths et en Français. Rangée rosée : effectif incohérent (non-atteints ou composés supérieurs aux inscrits/composés).");
   bd.appendChild(m);
   var b0 = E("button", "msse-bs", "← En-tête");
   b0.addEventListener("click", function () { nav(1); });
@@ -319,8 +335,7 @@ function classTable(id) {
     tr.appendChild(E("td", "auto", c.tc));
     tr.appendChild(inp("gn", id, ep)); tr.appendChild(inp("fn", id, ep));
     tr.appendChild(E("td", "auto", c.tn));
-    tr.appendChild(inp("go", id, ep)); tr.appendChild(inp("fo", id, ep));
-    tr.appendChild(E("td", "auto", c.ta));
+    tr.appendChild(E("td", "auto att", c.tg)); tr.appendChild(E("td", "auto att", c.tf)); tr.appendChild(E("td", "auto att", c.ta));
     tr.appendChild(E("td", "auto", c.pg)); tr.appendChild(E("td", "auto", c.pf)); tr.appendChild(E("td", "auto", c.pt));
     tr.appendChild(inp("rm", id, ep)); tr.appendChild(inp("rf", id, ep));
     var oi = inp("obs", id, ep, true);
@@ -351,10 +366,11 @@ function refreshRow(td, id, ep) {
   var r = ST.c[id].rows[ep];
   var c = rowCalc(r);
   var autos = tr.querySelectorAll("td.auto");
-  if (autos.length >= 7) {
+  if (autos.length >= 9) {
     autos[0].textContent = c.ti; autos[1].textContent = c.tc;
-    autos[2].textContent = c.tn; autos[3].textContent = c.ta;
-    autos[4].textContent = c.pg; autos[5].textContent = c.pf; autos[6].textContent = c.pt;
+    autos[2].textContent = c.tn;
+    autos[3].textContent = c.tg; autos[4].textContent = c.tf; autos[5].textContent = c.ta;
+    autos[6].textContent = c.pg; autos[7].textContent = c.pf; autos[8].textContent = c.pt;
   }
   tr.classList.toggle("warn", rowWarn(r));
 }
@@ -412,7 +428,7 @@ function docTable(id) {
       "<td class='v'>" + dashN(r.gi) + "</td><td class='v'>" + dashN(r.fi) + "</td><td class='v'>" + dashN(c.ti) + "</td>" +
       "<td class='v'>" + dashN(r.gc) + "</td><td class='v'>" + dashN(r.fc) + "</td><td class='v'>" + dashN(c.tc) + "</td>" +
       "<td class='v'>" + dashN(r.gn) + "</td><td class='v'>" + dashN(r.fn) + "</td><td class='v'>" + dashN(c.tn) + "</td>" +
-      "<td class='v'>" + dashN(r.go) + "</td><td class='v'>" + dashN(r.fo) + "</td><td class='v'>" + dashN(c.ta) + "</td>" +
+      "<td class='v'>" + dashN(c.tg) + "</td><td class='v'>" + dashN(c.tf) + "</td><td class='v'>" + dashN(c.ta) + "</td>" +
       "<td class='v'>" + p(c.pg) + "</td><td class='v'>" + p(c.pf) + "</td><td class='v'>" + p(c.pt) + "</td>" +
       "<td class='v'>" + dashN(r.rm) + "</td><td class='v'>" + dashN(r.rf) + "</td>" +
       "<td class='o'>" + dashOr(r.obs) + "</td></tr>";
@@ -429,7 +445,7 @@ function buildDoc() {
     page.appendChild(cl);
     page.appendChild(docTable(k.id));
     if (idx === 0) {
-      var note = E("div", "msse-mini", "Seuil de réussite retenu : " + esc(ST.h.seuil || 50) + "% · pourcentage = admis ÷ ayant composé.");
+      var note = E("div", "msse-mini", "Seuil de réussite retenu : " + esc(ST.h.seuil || 50) + "% · admis (ont atteint le seuil) = ayant composé − n’ayant pas atteint le seuil · pourcentage = admis ÷ ayant composé.");
       page.appendChild(note);
     }
     page.appendChild(E("div", "msse-foot", "Master Soutien Pédagogique"));
@@ -485,6 +501,7 @@ function importJson() {
             if (src[e]) ST.c[k.id].rows[e] = Object.assign(blankRow(), src[e]);
           });
         });
+        migrate();
         save();
         if (ov) render(ov.querySelector(".msse-bd"), ov.querySelector(".msse-ft"));
       } catch (e) { alert("Fichier illisible : " + e.message); }
